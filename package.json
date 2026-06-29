@@ -1,10 +1,8 @@
 {
   "name": "depannage-service",
   "version": "1.0.0",
-  "description": "Depannage Service - Application de depannage",
   "scripts": {
-    "start": "node backend/src/app.js",
-    "vercel-build": "echo 'Build completed'"
+    "start": "node backend/src/app.js"
   },
   "dependencies": {
     "express": "^4.18.2",
@@ -14,6 +12,6 @@
     "jsonwebtoken": "^9.0.0"
   },
   "engines": {
-    "node": "24.x"
+    "node": "20.x"
   }
 }
