@@ -9,7 +9,6 @@ const apiRoutes = require('./routes');
 const { securityHeaders, createRateLimiter } = require('./middleware/security');
 const { notFound, errorHandler } = require('./middleware/error');
 const { attachSignaling } = require('./realtime/signaling');
-const { log } = require('./utils/logger');
 const { isMailConfigured } = require('./utils/mailer');
 
 function createApp({ db = pool } = {}) {
@@ -70,28 +69,28 @@ const app = createApp();
 async function start() {
     try {
         await pool.query('SELECT 1');
-        log('info', 'base de données connectée');
+        console.log('✅ Base de données connectée');
     } catch (error) {
         if (env.isProduction) {
-            log('error', 'base de données indisponible au démarrage (production) : arrêt', { error: error.message });
+            console.error('❌ Base de données indisponible au démarrage (production) : arrêt -', error.message);
             process.exit(1);
         }
-        log('warn', 'base de données indisponible au démarrage (dev toléré)', { error: error.message });
+        console.warn('⚠️  Base de données indisponible au démarrage :', error.message);
         console.warn('   Lancez `npm run db:init` après avoir démarré PostgreSQL.');
     }
 
     if (env.isProduction && process.env.LOGIN_MAIL_ENABLED !== 'false' && !isMailConfigured()) {
-        log('warn', 'SMTP non configuré en production : emails (reset/vérification) non envoyés');
+        console.warn('⚠️  SMTP non configuré en production : emails (reset/vérification) non envoyés');
     }
 
     const server = app.listen(env.port, () => {
-        log('info', 'serveur démarré', { port: env.port, env: env.nodeEnv });
+        console.log(`🚀 Serveur sur http://localhost:${env.port} (${env.nodeEnv})`);
     });
 
     const wss = attachSignaling(server, { db: pool });
 
     const shutdown = (signal) => {
-        log('info', 'arrêt du serveur', { signal });
+        console.log(`\n${signal} reçu, arrêt du serveur...`);
         for (const client of wss.clients) client.terminate();
         wss.close();
         server.close(() => pool.end().finally(() => process.exit(0)));
