@@ -5,7 +5,7 @@ function headerHtml() {
     return `
         <header class="app-header">
             <div class="brand-line">
-                <div class="brand-mark brand-mark-logo"><img src="/images/logo.svg" alt="Logo Dépannage Service" width="40" height="40"></div>
+                <div class="brand-mark brand-mark-logo"><img src="images/logo.svg" alt="Logo Dépannage Service" width="40" height="40"></div>
                 <div>
                     <div class="brand-name">Dépannage Service</div>
                     <div class="brand-sub">${esc(roleName(APP.user.role))}${APP.guest ? ' · invité' : (APP.demo ? ' · démo' : '')}</div>

@@ -950,7 +950,7 @@ function renderAuth() {
         <div class="auth-shell">
             <aside class="auth-brand">
                 <div class="brand-line">
-                    <div class="brand-mark brand-mark-logo"><img src="/images/logo.svg" alt="Logo Dépannage Service" width="42" height="42"></div>
+                    <div class="brand-mark brand-mark-logo"><img src="images/logo.svg" alt="Logo Dépannage Service" width="42" height="42"></div>
                     <div>
                         <div class="brand-name">Dépannage Service</div>
                         <div class="brand-sub">Assistance routière 24/7</div>

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'depannage-v2';
+const CACHE_NAME = 'depannage-v3';
 
 const PRECACHE = [
   './',
