@@ -6,7 +6,7 @@
       "use": "@vercel/node"
     },
     {
-      "src": "backend/public/**",
+      "src": "public/**",
       "use": "@vercel/static"
     }
   ],
@@ -17,7 +17,7 @@
     },
     {
       "src": "/(.*)",
-      "dest": "/backend/public/index.html"
+      "dest": "public/$1"
     }
   ]
 }

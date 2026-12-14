@@ -1,0 +1,53 @@
+const path = require('path');
+require('dotenv').config({ path: process.env.ENV_FILE || path.join(__dirname, '..', '..', '.env') });
+
+const nodeEnv = process.env.NODE_ENV || 'development';
+const isProduction = nodeEnv === 'production';
+const isTest = nodeEnv === 'test';
+
+let jwtSecret = process.env.JWT_SECRET;
+if (!jwtSecret) {
+    if (isProduction) {
+        throw new Error('JWT_SECRET est requis en production.');
+    }
+    jwtSecret = 'dev-only-secret-change-me';
+}
+
+const number = (value, fallback) => {
+    const parsed = Number(value);
+    return Number.isFinite(parsed) ? parsed : fallback;
+};
+
+module.exports = {
+    nodeEnv,
+    isProduction,
+    isTest,
+    port: number(process.env.PORT, 5000),
+    jwtSecret,
+    jwtExpiresIn: process.env.JWT_EXPIRES_IN || '7d',
+    corsOrigin: process.env.CORS_ORIGIN || '*',
+    bcryptRounds: number(process.env.BCRYPT_ROUNDS, 10),
+    // Clé API Google Maps (JavaScript API + Geocoding) exposée au navigateur
+    // via /api/config — à restreindre par référent HTTP dans Google Cloud.
+    googleMapsApiKey: process.env.GOOGLE_MAPS_API_KEY || '',
+    // WebRTC (servi au front via GET /api/config)
+    stunUrl: process.env.STUN_URL || 'stun:stun.l.google.com:19302',
+    turnUrl: process.env.TURN_URL || '',
+    turnUsername: process.env.TURN_USERNAME || '',
+    turnCredential: process.env.TURN_CREDENTIAL || '',
+    // Web Push (base : envoi seulement si les clés VAPID sont configurées)
+    vapidPublicKey: process.env.VAPID_PUBLIC_KEY || '',
+    vapidPrivateKey: process.env.VAPID_PRIVATE_KEY || '',
+    vapidSubject: process.env.VAPID_SUBJECT || 'mailto:support@depannage.cm',
+    // Attente serveur avant de déclarer un destinataire hors ligne injoignable (ms)
+    callRingTimeoutMs: number(process.env.CALL_RING_TIMEOUT_MS, 20000),
+    db: {
+        host: process.env.DB_HOST || 'localhost',
+        port: number(process.env.DB_PORT, 5432),
+        database: process.env.DB_NAME || 'depannage_db',
+        user: process.env.DB_USER || 'app_user',
+        password: process.env.DB_PASSWORD || 'depannage123',
+        connectionString: process.env.DATABASE_URL || null,
+        ssl: process.env.DB_SSL === 'true',
+    },
+};

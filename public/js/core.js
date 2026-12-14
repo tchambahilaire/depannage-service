@@ -1,0 +1,999 @@
+/**
+ * Dépannage Service — Frontend
+ * Application web responsive pour chauffeurs, mécaniciens et administration.
+ * Communication avec l'API backend via JWT ; un mode démo local est disponible
+ * lorsque la base de données n'est pas initialisée.
+ */
+'use strict';
+
+const API_BASE = (window.API_BASE_URL || (window.location.origin && /^https?:/.test(window.location.origin)
+    ? window.location.origin
+    : 'http://localhost:5000')).replace(/\/$/, '');
+
+// Les comptes de démonstration ne sont proposés qu'en local (localhost) :
+// en production / chez les testeurs, seuls les vrais comptes sont utilisés.
+const DEMO_ENABLED = (() => {
+    try {
+        const host = (window.location.hostname || '').toLowerCase();
+        return host === 'localhost' || host === '127.0.0.1' || host === '::1';
+    } catch (_) {
+        return false;
+    }
+})();
+
+// ---------------------------------------------------------------------------
+// Données de démonstration (utilisées sans API / sans base de données)
+// ---------------------------------------------------------------------------
+
+const DEMO_MECHANICS = [
+    { id: 'demo-mech-1', name: 'Mécanicien Démo', phone: '690000000', workshop: 'Garage Démo', basePrice: 5000, neighborhood: 'Centre-ville', rating: 5, reviewCount: 12, isAvailable: true, verified: true, latitude: 3.8680, longitude: 11.5211, lastLocationAt: new Date().toISOString() },
+    { id: 'demo-mech-2', name: 'Mécanicien Pro', phone: '690000001', workshop: 'Garage Central', basePrice: 5000, neighborhood: 'Centre-ville', rating: 4.9, reviewCount: 8, isAvailable: true, verified: true, latitude: 3.8667, longitude: 11.5167, lastLocationAt: new Date().toISOString() },
+    { id: 'demo-mech-3', name: 'Express Dépannage', phone: '690000002', workshop: 'Auto Secours', basePrice: 7000, neighborhood: 'Bastos', rating: 4.8, reviewCount: 5, isAvailable: true, verified: true, latitude: 3.8950, longitude: 11.5120, lastLocationAt: new Date().toISOString() },
+    { id: 'demo-mech-4', name: 'Expert Auto', phone: '690000003', workshop: 'Méca Plus', basePrice: 10000, neighborhood: 'Biyem-Assi', rating: 5, reviewCount: 20, isAvailable: true, verified: false, latitude: 3.8350, longitude: 11.4850, lastLocationAt: new Date().toISOString() }
+];
+
+const DEMO_USERS = {
+    driver: {
+        id: 'demo-driver', phone: '771234567', email: null, name: 'Chauffeur Démo',
+        role: 'driver', workshop: '', basePrice: 0, neighborhood: 'Mvog-Mbi',
+        verified: true, rating: 5, isAvailable: true, totalJobs: 0, totalMoney: 0,
+        latitude: 3.8680, longitude: 11.5211, lastLocationAt: new Date().toISOString()
+    },
+    mechanic: {
+        id: 'demo-mech-1', phone: '770000000', email: null, name: 'Mécanicien Démo',
+        role: 'mechanic', workshop: 'Garage Démo', basePrice: 5000, neighborhood: 'Centre-ville',
+        verified: true, rating: 5, isAvailable: true, totalJobs: 0, totalMoney: 0,
+        latitude: 14.6928, longitude: -17.4467, lastLocationAt: new Date().toISOString()
+    },
+    admin: {
+        id: 'demo-admin', phone: '772222222', email: null, name: 'Admin Démo',
+        role: 'admin', workshop: '', basePrice: 0, neighborhood: 'Yaoundé',
+        verified: true, rating: 5, isAvailable: true, totalJobs: 0, totalMoney: 0
+    }
+};
+
+const APP = {
+    token: localStorage.getItem('api_auth_token') || null,
+    user: null,
+    demo: false,
+    guest: false,
+    demoLoaded: false,
+    mechanics: [],
+    interventions: [],
+    users: [],
+    reviews: [],
+    messages: [],
+    notifications: [],
+    stats: { drivers: 0, mechanics: 0, users: 0, interventions: 0, completed: 0, revenue: 0 },
+    config: { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }], vapidPublicKey: null, googleMapsApiKey: null },
+    callHistory: [],
+    selectedService: 'batterie',
+    selectedPrice: 5000,
+    selectedPayment: 'orange_money',
+    reviewRating: 5,
+    isLogin: true,
+    authView: 'login',
+    resetToken: null,
+    forgotEmail: '',
+    forgotEmailSent: false,
+    selectedRole: 'driver',
+    activePeer: null,
+    map: null,
+    mapLayer: null,
+    mapProvider: null,
+    gmapMarkers: [],
+    gmapCircles: [],
+    mapRefreshTimer: null,
+    mapWatchId: null,
+    mapDriverPosition: null,
+    mapFitted: false,
+    requestMap: null,
+    requestMapProvider: null,
+    requestMarker: null,
+    requestPosition: null,
+    requestAddressFromPin: '',
+    pollTimer: null,
+    pollPrevious: null,
+    lastProfileRefreshAt: 0,
+    visibilityBound: false,
+    locationWatchId: null,
+    locationLastSentAt: 0,
+    locationLastSent: null
+};
+
+const SERVICES = {
+    batterie: { label: 'Batterie', icon: 'fa-car-battery', price: 5000 },
+    crevaison: { label: 'Crevaison', icon: 'fa-circle-dot', price: 7000 },
+    moteur: { label: 'Moteur', icon: 'fa-gears', price: 15000 },
+    carburant: { label: 'Carburant', icon: 'fa-gas-pump', price: 8000 },
+    sos: { label: 'SOS / Urgence', icon: 'fa-triangle-exclamation', price: 15000 }
+};
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
+function esc(value) {
+    return String(value === undefined || value === null ? '' : value)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
+function formatCFA(value) {
+    return Number(value || 0).toLocaleString('fr-FR') + ' FCFA';
+}
+
+function formatDate(value) {
+    if (!value) return '—';
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return '—';
+    return date.toLocaleDateString('fr-FR', { day: '2-digit', month: 'short', year: 'numeric' });
+}
+
+function initials(name) {
+    const parts = String(name || '?').trim().split(/\s+/).filter(Boolean);
+    if (!parts.length) return '?';
+    if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+    return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
+}
+
+function roleName(role) {
+    return ({ driver: 'Chauffeur', mechanic: 'Mécanicien', admin: 'Administrateur' })[role] || 'Utilisateur';
+}
+
+function serviceLabel(type) {
+    return SERVICES[type] ? SERVICES[type].label : String(type || 'Panne');
+}
+
+function statusLabel(status) {
+    return ({
+        pending: 'En attente',
+        accepted: 'Acceptée',
+        en_route: 'En route',
+        completed: 'Terminée',
+        cancelled: 'Annulée'
+    })[status] || status;
+}
+
+function statusBadge(status) {
+    if (status === 'completed') return 'verified';
+    if (status === 'cancelled') return 'pending';
+    return 'pending';
+}
+
+function readJson(key, fallback) {
+    try {
+        const raw = localStorage.getItem(key);
+        return raw ? JSON.parse(raw) : fallback;
+    } catch (_) {
+        return fallback;
+    }
+}
+
+function isDark() {
+    return document.body.classList.contains('dark-mode');
+}
+
+function formatTime(value) {
+    if (!value) return '—';
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return '—';
+    return date.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+}
+
+function hasCoordinates(item) {
+    if (!item || item.latitude === null || item.latitude === undefined
+        || item.longitude === null || item.longitude === undefined) return false;
+    return Number.isFinite(Number(item.latitude)) && Number.isFinite(Number(item.longitude));
+}
+
+function distanceMeters(lat1, lng1, lat2, lng2) {
+    const earth = 6371000;
+    const toRad = (value) => (Number(value) * Math.PI) / 180;
+    const dLat = toRad(lat2 - lat1);
+    const dLng = toRad(lng2 - lng1);
+    const a = Math.sin(dLat / 2) ** 2
+        + Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) ** 2;
+    return earth * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+function getBrowserPosition(options) {
+    return new Promise((resolve, reject) => {
+        if (!navigator.geolocation) {
+            reject(new Error('Géolocalisation indisponible sur cet appareil.'));
+            return;
+        }
+        navigator.geolocation.getCurrentPosition(
+            (position) => resolve({
+                latitude: position.coords.latitude,
+                longitude: position.coords.longitude,
+                accuracy: Number(position.coords.accuracy || 0)
+            }),
+            (error) => reject(error),
+            // Position fraîche et haute précision (pas de cache approximatif)
+            Object.assign({ enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }, options || {})
+        );
+    });
+}
+
+function availableMechanics() {
+    return APP.mechanics.filter((mechanic) => mechanic.verified !== false && mechanic.isAvailable !== false);
+}
+
+function liveBadgeHtml() {
+    return `<span class="live-pill"><span class="live-dot"></span>${APP.demo || APP.guest ? 'Démo' : 'Temps réel'}</span>`;
+}
+
+// ---------------------------------------------------------------------------
+// Thème, toast, notifications
+// ---------------------------------------------------------------------------
+
+function applyTheme() {
+    document.body.classList.toggle('dark-mode', localStorage.getItem('darkMode') === 'true');
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute('content', isDark() ? '#070b14' : '#0b1220');
+}
+
+function toggleDarkMode() {
+    const dark = !isDark();
+    document.body.classList.toggle('dark-mode', dark);
+    localStorage.setItem('darkMode', String(dark));
+    document.querySelectorAll('.js-theme-icon').forEach((icon) => {
+        icon.classList.toggle('fa-sun', dark);
+        icon.classList.toggle('fa-moon', !dark);
+    });
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute('content', dark ? '#070b14' : '#0b1220');
+}
+
+function showToast(message, isError) {
+    const toast = document.getElementById('toast');
+    if (!toast) return;
+    toast.textContent = message;
+    toast.style.background = isError ? '#dc2626' : '#333';
+    toast.classList.remove('hidden');
+    clearTimeout(showToast._timer);
+    showToast._timer = setTimeout(() => toast.classList.add('hidden'), 3200);
+}
+
+function addNotification(title, message, type) {
+    APP.notifications.unshift({
+        id: 'notif-' + Date.now() + '-' + Math.random().toString(16).slice(2),
+        title: title,
+        message: message,
+        type: type || 'info',
+        read: false,
+        createdAt: new Date().toISOString()
+    });
+    updateNotificationBadge();
+    showToast(title + ' : ' + message, type === 'urgent');
+}
+
+function updateNotificationBadge() {
+    const badge = document.getElementById('notifCount');
+    if (!badge) return;
+    const unread = APP.notifications.filter((n) => !n.read).length;
+    badge.textContent = String(unread);
+    badge.style.display = unread > 0 ? '' : 'none';
+}
+
+function showWidget(visible) {
+    const widget = document.getElementById('widgetBtn');
+    if (widget) widget.style.display = visible ? 'block' : 'none';
+}
+
+// ---------------------------------------------------------------------------
+// Client API
+// ---------------------------------------------------------------------------
+
+async function api(path, options) {
+    const opts = options || {};
+    const headers = {
+        'Content-Type': 'application/json',
+        ...(APP.token ? { Authorization: 'Bearer ' + APP.token } : {}),
+        ...(opts.headers || {})
+    };
+
+    let response;
+    try {
+        response = await fetch(API_BASE + '/api' + path, {
+            method: opts.method || 'GET',
+            headers: headers,
+            body: opts.body ? JSON.stringify(opts.body) : undefined
+        });
+    } catch (_) {
+        throw new Error('Serveur API injoignable. Vérifiez que le serveur est bien démarré.');
+    }
+
+    let data = {};
+    try {
+        data = await response.json();
+    } catch (_) {
+        data = {};
+    }
+
+    if (response.status === 401 && APP.token) {
+        clearSession();
+        showToast('Session expirée, veuillez vous reconnecter.', true);
+        renderAuth();
+    }
+
+    if (!response.ok) {
+        throw new Error(data.message || 'Erreur ' + response.status);
+    }
+
+    return data;
+}
+
+// ---------------------------------------------------------------------------
+// Session
+// ---------------------------------------------------------------------------
+
+function saveUser() {
+    if (APP.user) localStorage.setItem('currentUser', JSON.stringify(APP.user));
+    else localStorage.removeItem('currentUser');
+}
+
+function readStoredUser() {
+    return readJson('currentUser', null);
+}
+
+function clearSession() {
+    APP.token = null;
+    APP.user = null;
+    APP.demo = false;
+    APP.guest = false;
+    APP.demoLoaded = false;
+    stopDashboardPolling();
+    stopMechanicLocationTracking();
+    stopTrackingMap();
+    localStorage.removeItem('api_auth_token');
+    localStorage.removeItem('currentUser');
+    localStorage.removeItem('demo_session');
+}
+
+function setAuthToken(token) {
+    APP.token = token || null;
+    if (token) localStorage.setItem('api_auth_token', token);
+    else localStorage.removeItem('api_auth_token');
+}
+
+function loadDemoData() {
+    APP.mechanics = DEMO_MECHANICS.map((item) => ({ ...item }));
+
+    // Conserve les validations et positions partagées pendant la session de démo.
+    const demoVerifications = readJson('demo_verifications', {});
+    const demoLocations = readJson('demo_locations', {});
+    APP.mechanics.forEach((mechanic) => {
+        if (Object.prototype.hasOwnProperty.call(demoVerifications, mechanic.id)) {
+            mechanic.verified = demoVerifications[mechanic.id] === true;
+        }
+        const location = demoLocations[mechanic.id];
+        if (location && hasCoordinates(location)) {
+            mechanic.latitude = Number(location.latitude);
+            mechanic.longitude = Number(location.longitude);
+            mechanic.lastLocationAt = location.lastLocationAt || new Date().toISOString();
+        }
+    });
+
+    APP.users = [
+        { ...DEMO_USERS.driver },
+        ...APP.mechanics.map((m) => ({
+            id: m.id,
+            name: m.name,
+            role: 'mechanic',
+            phone: '',
+            workshop: m.workshop,
+            neighborhood: m.neighborhood,
+            basePrice: m.basePrice,
+            verified: m.verified,
+            rating: m.rating,
+            isAvailable: m.isAvailable,
+            latitude: m.latitude,
+            longitude: m.longitude,
+            lastLocationAt: m.lastLocationAt,
+            totalJobs: 0,
+            totalMoney: 0
+        })),
+        { ...DEMO_USERS.admin }
+    ];
+    APP.interventions = readJson('demo_interventions', []);
+    APP.messages = readJson('demo_messages', []);
+    APP.reviews = readJson('demo_reviews', []);
+    APP.demoLoaded = true;
+    refreshDemoStats();
+}
+
+function refreshDemoStats() {
+    const interventions = APP.interventions;
+    APP.stats = {
+        drivers: APP.users.filter((u) => u.role === 'driver').length,
+        mechanics: APP.mechanics.length,
+        users: APP.users.length,
+        interventions: interventions.length,
+        completed: interventions.filter((i) => i.status === 'completed').length,
+        revenue: interventions.filter((i) => i.status === 'completed')
+            .reduce((sum, i) => sum + Number(i.estimatedPrice || 0), 0)
+    };
+}
+
+function persistDemo(key, value) {
+    try {
+        localStorage.setItem(key, JSON.stringify(value));
+    } catch (_) { /* stockage indisponible */ }
+}
+
+function enterDemo(role, silent) {
+    clearSession();
+    APP.demo = true;
+    APP.guest = role === 'guest';
+    APP.user = role === 'guest'
+        ? { ...DEMO_USERS.driver, id: 'guest', name: 'Invité', isGuest: true, verified: false }
+        : { ...DEMO_USERS[role] };
+    localStorage.setItem('demo_session', role === 'guest' ? 'guest' : role);
+    loadDemoData();
+    if (APP.user.role === 'mechanic') {
+        const mechanic = APP.mechanics.find((item) => item.id === APP.user.id);
+        if (mechanic) {
+            APP.user.verified = mechanic.verified;
+            APP.user.latitude = mechanic.latitude;
+            APP.user.longitude = mechanic.longitude;
+            APP.user.lastLocationAt = mechanic.lastLocationAt;
+            APP.user.isAvailable = mechanic.isAvailable;
+        }
+    }
+    saveUser();
+    showWidget(true);
+    if (!silent) showToast('Mode démo : ' + APP.user.name);
+    renderDashboard();
+}
+
+function logout() {
+    try { endCall(true); } catch (_) {}
+    if (CALL.ws) { try { CALL.ws.close(); } catch (_) {} CALL.ws = null; CALL.wsReady = false; }
+    clearSession();
+    APP.isLogin = true;
+    APP.authView = 'login';
+    APP.resetToken = null;
+    APP.forgotEmailSent = false;
+    showWidget(false);
+    renderAuth();
+    showToast('Vous êtes déconnecté.');
+}
+
+async function handleEmailVerificationToken(token) {
+    try {
+        const data = await api('/auth/verify-email', { method: 'POST', body: { token } });
+        showToast(data.message || 'Email vérifié.');
+    } catch (e) {
+        showToast(e.message || 'Lien de vérification invalide.', true);
+    }
+    const url = new URL(window.location.href);
+    url.searchParams.delete('verifyEmailToken');
+    window.history.replaceState({}, '', url.toString());
+}
+
+function boot() {
+    applyTheme();
+    loadAppConfig();
+    const params = new URLSearchParams(window.location.search || '');
+    const verifyEmailToken = params.get('verifyEmailToken');
+    const resetToken = params.get('resetToken');
+    if (resetToken) {
+        APP.isLogin = true;
+        APP.authView = 'reset';
+        APP.resetToken = resetToken;
+        renderAuth();
+        if (verifyEmailToken) handleEmailVerificationToken(verifyEmailToken);
+        return;
+    }
+
+    const demoSession = localStorage.getItem('demo_session');
+    if (demoSession && DEMO_ENABLED && (DEMO_USERS[demoSession] || demoSession === 'guest')) {
+        enterDemo(demoSession, true);
+        return;
+    }
+    if (demoSession && !DEMO_ENABLED) {
+        localStorage.removeItem('demo_session');
+    }
+
+    if (APP.token) {
+        APP.user = readStoredUser();
+        renderLoading('Vérification de votre session…');
+        api('/auth/me')
+            .then(async (data) => {
+                APP.user = data.user;
+                saveUser();
+                if (verifyEmailToken) await handleEmailVerificationToken(verifyEmailToken);
+                renderDashboard();
+            })
+            .catch(() => {
+                clearSession();
+                renderAuth();
+                showToast('Session expirée, veuillez vous reconnecter.', true);
+            });
+        return;
+    }
+
+    renderAuth();
+}
+
+// ---------------------------------------------------------------------------
+// Écran d'authentification
+// ---------------------------------------------------------------------------
+
+function renderLoading(message) {
+    showWidget(false);
+    const app = document.getElementById('app');
+    if (!app) return;
+    app.innerHTML = `
+        <div class="card">
+            <div class="empty-state">
+                <i class="fas fa-circle-notch fa-spin"></i>
+                ${esc(message || 'Chargement…')}
+            </div>
+        </div>
+    `;
+}
+
+function toggleAuth() {
+    APP.isLogin = !APP.isLogin;
+    APP.authView = APP.isLogin ? 'login' : 'register';
+    APP.forgotEmailSent = false;
+    renderAuth();
+}
+
+function showLogin() {
+    APP.isLogin = true;
+    APP.authView = 'login';
+    APP.resetToken = null;
+    APP.forgotEmailSent = false;
+    try { history.replaceState({}, document.title, window.location.pathname); } catch (_) {}
+    renderAuth();
+}
+
+function selectRole(role) {
+    APP.selectedRole = role;
+    document.querySelectorAll('#regRole .role-btn').forEach((el) => {
+        el.classList.toggle('selected', el.dataset.role === role);
+    });
+    const mechanicFields = document.getElementById('mechanicFields');
+    if (mechanicFields) mechanicFields.classList.toggle('hidden', role !== 'mechanic');
+}
+
+function loginFormHtml() {
+    return `
+        <form class="auth-form" onsubmit="event.preventDefault(); login();">
+            <label class="field">
+                <span>Téléphone ou e-mail</span>
+                <input id="loginPhone" type="text" autocomplete="username" placeholder="77 123 45 67 ou email@exemple.com" required>
+            </label>
+            <label class="field">
+                <span>Mot de passe</span>
+                <input id="loginPassword" type="password" autocomplete="current-password" placeholder="••••••••" required>
+            </label>
+            <button class="btn-primary" id="loginBtn" type="submit">
+                <i class="fas fa-right-to-bracket"></i> Se connecter
+            </button>
+        </form>
+        <div class="auth-links">
+            <span class="link" onclick="toggleAuth()">Créer un compte</span>
+            <span class="link" onclick="showForgotPassword()">Mot de passe oublié ?</span>
+        </div>
+    `;
+}
+
+function registerFormHtml() {
+    return `
+        <form class="auth-form" onsubmit="event.preventDefault(); register();">
+            <label class="field">
+                <span>Nom complet</span>
+                <input id="regName" type="text" autocomplete="name" placeholder="Ex. Awa Ndiaye" required>
+            </label>
+            <label class="field">
+                <span>Téléphone</span>
+                <input id="regPhone" type="tel" autocomplete="tel" placeholder="77 123 45 67" required>
+            </label>
+            <label class="field">
+                <span>E-mail</span>
+                <input id="regEmail" type="email" autocomplete="email" placeholder="exemple@email.com" required>
+            </label>
+            <div class="form-row">
+                <label class="field">
+                    <span>Mot de passe</span>
+                    <input id="regPassword" type="password" autocomplete="new-password" placeholder="8 caractères min." required>
+                </label>
+                <label class="field">
+                    <span>Numéro CNI (optionnel)</span>
+                    <input id="regCNI" type="text" placeholder="Ex. 1234567890123">
+                </label>
+            </div>
+            <div class="role-buttons" id="regRole">
+                <div class="role-btn ${APP.selectedRole === 'driver' ? 'selected' : ''}" data-role="driver" onclick="selectRole('driver')">Chauffeur</div>
+                <div class="role-btn ${APP.selectedRole === 'mechanic' ? 'selected' : ''}" data-role="mechanic" onclick="selectRole('mechanic')">Mécanicien</div>
+            </div>
+            <div id="mechanicFields" class="${APP.selectedRole === 'mechanic' ? '' : 'hidden'}">
+                <div class="form-row">
+                    <label class="field">
+                        <span>Atelier</span>
+                        <input id="regWorkshop" type="text" placeholder="Nom de l'atelier">
+                    </label>
+                    <label class="field">
+                        <span>Quartier</span>
+                        <input id="regNeighborhood" type="text" placeholder="Ex. Centre-ville">
+                    </label>
+                </div>
+                <label class="field">
+                    <span>Tarif de base (FCFA)</span>
+                    <input id="regBasePrice" type="number" min="0" step="500" value="5000">
+                </label>
+            </div>
+            <button class="btn-success" type="submit">
+                <i class="fas fa-user-plus"></i> Créer mon compte
+            </button>
+        </form>
+        <div class="auth-links">
+            <span class="link" onclick="toggleAuth()">J'ai déjà un compte</span>
+            <span class="link" onclick="startGuest()">Continuer en invité</span>
+        </div>
+    `;
+}
+
+function forgotPasswordFormHtml() {
+    const sent = APP.forgotEmailSent;
+    return `
+        ${sent ? `
+            <div class="empty-state" style="margin-bottom:14px;text-align:left">
+                <i class="fas fa-envelope-open-text" style="color:#16a34a"></i>
+                <p style="margin:8px 0 0">Si un compte correspond à <strong>${esc(APP.forgotEmail || '')}</strong>, un email de réinitialisation vient d'être envoyé. Vérifiez votre boîte mail et vos spams. Le lien est valable <strong>1 heure</strong>.</p>
+                ${APP.resetToken ? '<p style="margin:8px 0 0"><span class="link" onclick="openResetFromStoredToken()">J\'ai reçu le token — réinitialiser maintenant</span></p>' : ''}
+            </div>
+        ` : ''}
+        <form class="auth-form" onsubmit="event.preventDefault(); submitForgotPassword();">
+            <label class="field">
+                <span>Adresse e-mail du compte</span>
+                <input id="forgotEmail" type="email" autocomplete="email" placeholder="exemple@email.com" value="${esc(APP.forgotEmail || '')}" required>
+            </label>
+            <button class="btn-primary" id="forgotBtn" type="submit">
+                <i class="fas fa-paper-plane"></i> ${sent ? 'Renvoyer le lien' : 'Envoyer le lien de réinitialisation'}
+            </button>
+        </form>
+        <div class="auth-links">
+            <span class="link" onclick="showLogin()"><i class="fas fa-arrow-left"></i> Retour à la connexion</span>
+            <span class="link" onclick="showResetPasswordForm('')">J'ai un token de réinitialisation</span>
+        </div>
+    `;
+}
+
+function resetPasswordFormHtml() {
+    return `
+        <form class="auth-form" onsubmit="event.preventDefault(); submitResetPassword();">
+            <label class="field">
+                <span>Token de réinitialisation</span>
+                <input id="resetTokenInput" type="text" autocomplete="off" placeholder="Token reçu par e-mail" value="${esc(APP.resetToken || '')}" required>
+            </label>
+            <label class="field">
+                <span>Nouveau mot de passe</span>
+                <input id="resetPassword" type="password" autocomplete="new-password" placeholder="8 caractères minimum" minlength="8" required>
+            </label>
+            <label class="field">
+                <span>Confirmer le mot de passe</span>
+                <input id="resetPasswordConfirm" type="password" autocomplete="new-password" placeholder="Répétez le mot de passe" minlength="8" required>
+            </label>
+            <button class="btn-primary" id="resetBtn" type="submit">
+                <i class="fas fa-key"></i> Réinitialiser le mot de passe
+            </button>
+            <p style="font-size:.78rem;color:var(--muted);margin:0">Le lien/token reçu par e-mail expire après 1 heure. Après réinitialisation, connectez-vous avec le nouveau mot de passe.</p>
+        </form>
+        <div class="auth-links">
+            <span class="link" onclick="showLogin()"><i class="fas fa-arrow-left"></i> Retour à la connexion</span>
+            <span class="link" onclick="showForgotPassword()">Demander un nouveau lien</span>
+        </div>
+    `;
+}
+
+function renderAuth() {
+    stopDashboardPolling();
+    stopMechanicLocationTracking();
+    stopTrackingMap();
+    closeModal();
+    showWidget(false);
+    const app = document.getElementById('app');
+    if (!app) return;
+
+    if (!['forgot', 'reset'].includes(APP.authView)) {
+        APP.authView = APP.isLogin ? 'login' : 'register';
+    }
+    const view = APP.authView;
+    const headByView = {
+        login: { eyebrow: 'Connexion', title: 'Bon retour parmi nous', sub: 'Accédez à votre espace chauffeur ou mécanicien.' },
+        register: { eyebrow: 'Inscription', title: 'Créez votre compte', sub: 'Rejoignez le réseau Dépannage Service en quelques secondes.' },
+        forgot: { eyebrow: 'Mot de passe oublié', title: 'Réinitialiser votre mot de passe', sub: 'Entrez votre e-mail : nous vous envoyons un lien valable 1 heure.' },
+        reset: { eyebrow: 'Nouveau mot de passe', title: 'Définissez un nouveau mot de passe', sub: 'Collez le token reçu par e-mail, puis choisissez un nouveau mot de passe.' }
+    };
+    const head = headByView[view] || headByView.login;
+    const bodyByView = {
+        login: loginFormHtml(),
+        register: registerFormHtml(),
+        forgot: forgotPasswordFormHtml(),
+        reset: resetPasswordFormHtml()
+    };
+
+    app.innerHTML = `
+        <div class="auth-shell">
+            <aside class="auth-brand">
+                <div class="brand-line">
+                    <div class="brand-mark"><i class="fas fa-car-side"></i></div>
+                    <div>
+                        <div class="brand-name">Dépannage Service</div>
+                        <div class="brand-sub">Assistance routière 24/7</div>
+                    </div>
+                </div>
+                <div class="auth-pitch">
+                    <span class="eyebrow"><i class="fas fa-location-dot"></i> Yaoundé · Cameroun</span>
+                    <h2>Une panne ? Un mécanicien vérifié arrive.</h2>
+                    <p>Signalez votre panne, suivez l'intervention en temps réel et payez en toute sécurité avec Mobile Money.</p>
+                </div>
+                <div class="auth-features">
+                    <div class="auth-feature"><i class="fas fa-bolt"></i><span>Intervention rapide 24h/24 et 7j/7</span></div>
+                    <div class="auth-feature"><i class="fas fa-shield-halved"></i><span>Mécaniciens vérifiés et notés</span></div>
+                    <div class="auth-feature"><i class="fas fa-mobile-screen"></i><span>Paiement Orange Money / Wave</span></div>
+                </div>
+                <div class="auth-brand-footer">
+                    <span>© ${new Date().getFullYear()} Dépannage Service</span>
+                    <span>Assistance routière</span>
+                </div>
+            </aside>
+
+            <section class="auth-panel">
+                <div class="auth-top">
+                    <button class="icon-btn" type="button" onclick="toggleDarkMode()" aria-label="Changer de thème">
+                        <i class="fas js-theme-icon ${isDark() ? 'fa-sun' : 'fa-moon'}"></i>
+                    </button>
+                </div>
+                <div class="auth-head">
+                    <span class="eyebrow">${head.eyebrow}</span>
+                    <h1>${head.title}</h1>
+                    <p>${head.sub}</p>
+                </div>
+                ${bodyByView[view] || loginFormHtml()}
+                ${(view === 'login' || view === 'register') && DEMO_ENABLED ? `<div class="demo-box">
+                    <span>Comptes de démonstration</span>
+                    <div class="demo-accounts">
+                        <button class="demo-chip" type="button" onclick="demoLogin('driver')">Chauffeur</button>
+                        <button class="demo-chip" type="button" onclick="demoLogin('mechanic')">Mécanicien</button>
+                        <button class="demo-chip" type="button" onclick="demoLogin('admin')">Admin</button>
+                    </div>
+                </div>` : ''}
+            </section>
+        </div>
+    `;
+}
+
+async function login() {
+    const phone = document.getElementById('loginPhone')?.value.trim();
+    const password = document.getElementById('loginPassword')?.value;
+    if (!phone || !password) {
+        showToast('Entrez votre numéro et votre mot de passe.', true);
+        return;
+    }
+
+    const button = document.getElementById('loginBtn');
+    if (button) {
+        button.disabled = true;
+        button.innerHTML = '<i class="fas fa-circle-notch fa-spin"></i> Connexion…';
+    }
+
+    try {
+        const data = await api('/auth/login', { method: 'POST', body: { phone: phone, password: password } });
+        APP.token = data.token;
+        APP.demo = false;
+        APP.guest = false;
+        APP.demoLoaded = false;
+        localStorage.setItem('api_auth_token', data.token);
+        localStorage.removeItem('demo_session');
+        APP.user = data.user;
+        saveUser();
+        addNotification('Connexion', 'Bienvenue ' + APP.user.name);
+        showToast('Bienvenue ' + APP.user.name + ' !');
+        await renderDashboard();
+    } catch (error) {
+        showToast(error.message || 'Identifiants incorrects.', true);
+    } finally {
+        if (button) {
+            button.disabled = false;
+            button.innerHTML = '<i class="fas fa-right-to-bracket"></i> Se connecter';
+        }
+    }
+}
+
+async function register() {
+    const name = document.getElementById('regName')?.value.trim();
+    const phone = document.getElementById('regPhone')?.value.trim();
+    const email = document.getElementById('regEmail')?.value.trim();
+    const password = document.getElementById('regPassword')?.value;
+    const cniNumber = document.getElementById('regCNI')?.value.trim();
+    const role = document.querySelector('#regRole .role-btn.selected')?.dataset.role || 'driver';
+    const workshopName = document.getElementById('regWorkshop')?.value.trim();
+    const neighborhood = document.getElementById('regNeighborhood')?.value.trim();
+    const basePrice = document.getElementById('regBasePrice')?.value;
+
+    if (!name || !phone || !email || !password) {
+        showToast('Veuillez remplir le nom, le téléphone, l\'e-mail et le mot de passe.', true);
+        return;
+    }
+    if (password.length < 8) {
+        showToast('Le mot de passe doit contenir au moins 8 caractères.', true);
+        return;
+    }
+
+    try {
+        const data = await api('/auth/register', {
+            method: 'POST',
+            body: {
+                name: name,
+                phone: phone,
+                email: email || undefined,
+                password: password,
+                role: role,
+                cniNumber: cniNumber || undefined,
+                workshopName: role === 'mechanic' ? (workshopName || undefined) : undefined,
+                neighborhood: neighborhood || undefined,
+                basePrice: role === 'mechanic' && basePrice !== '' ? Number(basePrice) : undefined
+            }
+        });
+        APP.token = data.token;
+        APP.demo = false;
+        localStorage.setItem('api_auth_token', data.token);
+        localStorage.removeItem('demo_session');
+        APP.user = data.user;
+        saveUser();
+        addNotification('Nouveau compte', name + ' a rejoint Dépannage Service');
+        showToast('Compte créé avec succès. Bienvenue !');
+        showToast('Un email de bienvenue a été envoyé (pensez à vérifier les spams).');
+        await renderDashboard();
+    } catch (error) {
+        showToast(error.message || "Erreur lors de l'inscription.", true);
+    }
+}
+
+function showForgotPassword() {
+    APP.isLogin = true;
+    APP.authView = 'forgot';
+    APP.forgotEmailSent = false;
+    renderAuth();
+    setTimeout(() => document.getElementById('forgotEmail')?.focus(), 0);
+}
+
+function showResetPasswordForm(token) {
+    APP.isLogin = true;
+    APP.authView = 'reset';
+    APP.resetToken = token || '';
+    renderAuth();
+    setTimeout(() => document.getElementById(APP.resetToken ? 'resetPassword' : 'resetTokenInput')?.focus(), 0);
+}
+
+function openResetFromStoredToken() {
+    showResetPasswordForm(APP.resetToken || '');
+}
+
+async function submitForgotPassword() {
+    const email = document.getElementById('forgotEmail')?.value.trim() || '';
+    if (!email) {
+        showToast('Entrez votre adresse e-mail.', true);
+        return;
+    }
+    const button = document.getElementById('forgotBtn');
+    const original = button ? button.innerHTML : '';
+    if (button) {
+        button.disabled = true;
+        button.innerHTML = '<i class="fas fa-circle-notch fa-spin"></i> Envoi…';
+    }
+    try {
+        const data = await api('/auth/forgot-password', { method: 'POST', body: { email } });
+        APP.forgotEmail = email;
+        APP.forgotEmailSent = true;
+        // En développement, l'API renvoie le token (sans SMTP) pour faciliter les tests.
+        if (data && data.resetToken) APP.resetToken = data.resetToken;
+        renderAuth();
+        showToast("Si un compte existe, un email de réinitialisation a été envoyé.");
+    } catch (e) {
+        showToast(e.message || "Erreur lors de l'envoi.", true);
+    } finally {
+        if (button && document.getElementById('forgotBtn') === button) {
+            button.disabled = false;
+            button.innerHTML = original;
+        }
+    }
+}
+
+async function submitResetPassword() {
+    const token = document.getElementById('resetTokenInput')?.value.trim() || '';
+    const password = document.getElementById('resetPassword')?.value || '';
+    const confirm = document.getElementById('resetPasswordConfirm')?.value || '';
+    if (!token || token.length < 20) {
+        showToast('Token de réinitialisation invalide.', true);
+        return;
+    }
+    if (password.length < 8) {
+        showToast('Le mot de passe doit contenir au moins 8 caractères.', true);
+        return;
+    }
+    if (password !== confirm) {
+        showToast('Les mots de passe ne correspondent pas.', true);
+        return;
+    }
+    const button = document.getElementById('resetBtn');
+    const original = button ? button.innerHTML : '';
+    if (button) {
+        button.disabled = true;
+        button.innerHTML = '<i class="fas fa-circle-notch fa-spin"></i> Réinitialisation…';
+    }
+    try {
+        await api('/auth/reset-password', { method: 'POST', body: { token, password } });
+        showToast('Mot de passe réinitialisé. Connectez-vous avec le nouveau mot de passe.');
+        APP.resetToken = null;
+        APP.forgotEmailSent = false;
+        APP.forgotEmail = '';
+        try { history.replaceState({}, document.title, window.location.pathname); } catch (_) {}
+        APP.isLogin = true;
+        APP.authView = 'login';
+        renderAuth();
+    } catch (e) {
+        showToast(e.message || 'Token invalide ou expiré.', true);
+    } finally {
+        if (button && document.getElementById('resetBtn') === button) {
+            button.disabled = false;
+            button.innerHTML = original;
+        }
+    }
+}
+
+function demoLogin(role) {
+    if (!DEMO_ENABLED) {
+        showToast('Les comptes de démonstration ne sont disponibles qu\'en local.', true);
+        return;
+    }
+    enterDemo(role);
+}
+
+function startGuest() {
+    enterDemo('guest');
+}
+
+function toggleMechanicStatus() {
+    const next = !(APP.user && APP.user.isAvailable !== false);
+    if (!APP.user) return renderAuth();
+
+    if (APP.demo || APP.guest) {
+        APP.user.isAvailable = next;
+        const mechanic = APP.mechanics.find((m) => m.id === APP.user.id);
+        if (mechanic) mechanic.isAvailable = next;
+        saveUser();
+        showToast(next ? 'Vous êtes maintenant en ligne.' : 'Vous êtes maintenant hors ligne.');
+        renderDashboard();
+        return;
+    }
+
+    api('/users/me/availability', { method: 'PATCH', body: { isAvailable: next } })
+        .then((data) => {
+            APP.user = data.user;
+            saveUser();
+            if (next && hasCoordinates(APP.user)) {
+                APP.locationLastSentAt = 0;
+                APP.locationLastSent = null;
+                shareMechanicLocation(Number(APP.user.latitude), Number(APP.user.longitude));
+            }
+            showToast(next ? 'Vous êtes maintenant en ligne.' : 'Vous êtes maintenant hors ligne.');
+            renderDashboard();
+        })
+        .catch((error) => showToast(error.message, true));
+}
+
+// ---------------------------------------------------------------------------
+// En-tête des tableaux de bord
+// ---------------------------------------------------------------------------
+

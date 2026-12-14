@@ -1,71 +1,80 @@
-
+const path = require('path');
 const express = require('express');
 const cors = require('cors');
-const { Pool } = require('pg');
 
-const app = express();
-app.use(cors());
-app.use(express.json());
-app.use(express.static('public'));
+const env = require('./config/env');
+const { pool } = require('./config/database');
+const apiRoutes = require('./routes');
+const { securityHeaders, createRateLimiter } = require('./middleware/security');
+const { notFound, errorHandler } = require('./middleware/error');
+const { attachSignaling } = require('./realtime/signaling');
 
-// Connexion PostgreSQL
-const pool = new Pool({
-    user: 'yango_user',
-    password: 'yangopass123',
-    host: 'localhost',
-    database: 'yango_db',
-    port: 5432,
-});
+function createApp({ db = pool } = {}) {
+    const app = express();
 
-// Test connexion
-pool.connect((err) => {
-    if (err) console.log('❌ Erreur BD:', err.message);
-    else console.log('✅ Base de données connectée');
-});
+    app.disable('x-powered-by');
+    app.set('trust proxy', 1);
 
-// Route inscription
-app.post('/api/register', async (req, res) => {
-    console.log('📝 Inscription reçue:', req.body);
+    app.use(securityHeaders);
+    app.use(cors(env.corsOrigin === '*' ? {} : { origin: env.corsOrigin.split(',').map((item) => item.trim()) }));
+    app.use(express.json({ limit: '1mb' }));
+    app.use(express.urlencoded({ extended: false, limit: '1mb' }));
+
+    // Limite les tentatives d'authentification (anti brute force).
+    app.use('/api/auth', createRateLimiter({ windowMs: 15 * 60 * 1000, max: 60, name: 'auth', message: 'Trop de tentatives de connexion, réessayez plus tard.' }));
+    // Limite globale API (anti abus / surcharge).
+    app.use('/api', createRateLimiter({ windowMs: 15 * 60 * 1000, max: 600, name: 'api', message: 'Trop de requêtes, réessayez plus tard.' }));
+
+    app.use('/api', apiRoutes(db));
+    app.use('/api', notFound);
+
+    const publicDir = path.join(__dirname, '..', 'public');
+    app.use(express.static(publicDir, { maxAge: env.isProduction ? '1h' : 0 }));
+
+    app.get('*', (req, res, next) => {
+        if (req.path.startsWith('/api')) return next();
+        return res.sendFile(path.join(publicDir, 'index.html'));
+    });
+
+    app.use(notFound);
+    app.use(errorHandler);
+
+    return app;
+}
+
+const app = createApp();
+
+async function start() {
     try {
-        const { phone, password, name, role, workshopName, basePrice } = req.body;
-        
-        const result = await pool.query(
-            'INSERT INTO users (phone, password, name, role, workshop_name, base_price) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id, phone, name, role',
-            [phone, password, name, role, workshopName || null, basePrice || 5000]
-        );
-        res.json({ success: true, user: result.rows[0] });
-    } catch (err) {
-        console.log('Erreur:', err.message);
-        res.status(400).json({ error: err.message });
+        await pool.query('SELECT 1');
+        console.log('✅ Base de données connectée');
+    } catch (error) {
+        console.warn('⚠️  Base de données indisponible au démarrage :', error.message);
+        console.warn('   Lancez `npm run db:init` après avoir démarré PostgreSQL.');
     }
-});
 
-// Route connexion
-app.post('/api/login', async (req, res) => {
-    console.log('🔐 Connexion reçue:', req.body);
-    try {
-        const { phone, password } = req.body;
-        const result = await pool.query('SELECT * FROM users WHERE phone = $1 AND password = $2', [phone, password]);
-        
-        if (result.rows.length === 0) {
-            return res.status(401).json({ error: 'Identifiants incorrects' });
-        }
-        const user = result.rows[0];
-        res.json({ success: true, user: { id: user.id, phone: user.phone, name: user.name, role: user.role, workshop_name: user.workshop_name, base_price: user.base_price } });
-    } catch (err) {
-        res.status(500).json({ error: err.message });
-    }
-});
+    const server = app.listen(env.port, () => {
+        console.log(`🚀 Serveur sur http://localhost:${env.port} (${env.nodeEnv})`);
+    });
 
-// Route mécaniciens
-app.get('/api/mechanics', async (req, res) => {
-    try {
-        const result = await pool.query('SELECT id, name, workshop_name, base_price, rating FROM users WHERE role = $1', ['mechanic']);
-        res.json(result.rows);
-    } catch (err) {
-        res.status(500).json({ error: err.message });
-    }
-});
+    attachSignaling(server, { db: pool });
 
-app.listen(5000, () => console.log('🚀 Serveur sur http://localhost:5000'));
+    const shutdown = (signal) => {
+        console.log(`\n${signal} reçu, arrêt du serveur...`);
+        server.close(() => pool.end().finally(() => process.exit(0)));
+        setTimeout(() => process.exit(1), 10_000).unref();
+    };
 
+    process.on('SIGTERM', () => shutdown('SIGTERM'));
+    process.on('SIGINT', () => shutdown('SIGINT'));
+
+    return server;
+}
+
+if (require.main === module) {
+    start();
+}
+
+module.exports = app;
+module.exports.createApp = createApp;
+module.exports.start = start;

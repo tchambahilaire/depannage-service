@@ -1,0 +1,237 @@
+const HttpError = require('./http-error');
+
+const ROLES = ['driver', 'mechanic', 'admin'];
+const STATUSES = ['pending', 'accepted', 'en_route', 'completed', 'cancelled'];
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+function fail(message) {
+    throw new HttpError(400, message);
+}
+
+function isUuid(value) {
+    return typeof value === 'string' && UUID_RE.test(value);
+}
+
+function requireUuid(value, field) {
+    if (!isUuid(value)) fail(`${field} invalide.`);
+    return value;
+}
+
+function optionalUuid(value, field) {
+    if (value === undefined || value === null || value === '') return null;
+    return requireUuid(value, field);
+}
+
+function requireString(value, field, { min = 1, max = 255 } = {}) {
+    if (typeof value !== 'string') fail(`${field} est requis.`);
+    const trimmed = value.trim();
+    if (trimmed.length < min) fail(`${field} doit contenir au moins ${min} caractère(s).`);
+    if (trimmed.length > max) fail(`${field} ne doit pas dépasser ${max} caractères.`);
+    return trimmed;
+}
+
+function optionalString(value, field, max = 255) {
+    if (value === undefined || value === null) return null;
+    if (typeof value !== 'string') fail(`${field} est invalide.`);
+    const trimmed = value.trim();
+    if (!trimmed) return null;
+    if (trimmed.length > max) fail(`${field} ne doit pas dépasser ${max} caractères.`);
+    return trimmed;
+}
+
+function normalizePhone(value) {
+    if (typeof value !== 'string') fail('Numéro de téléphone invalide.');
+
+    const digits = value.replace(/\D/g, '');
+
+    // Supprime l'indicatif Cameroun (+237) lorsqu'il est présent.
+    let normalized = digits;
+    if (digits.startsWith('237') && digits.length > 9) {
+        normalized = digits.slice(3);
+    }
+
+    if (normalized.length < 8 || normalized.length > 15) {
+        fail('Numéro de téléphone invalide (8 à 15 chiffres).');
+    }
+
+    return normalized;
+}
+
+function normalizeEmail(value) {
+    if (typeof value !== 'string') fail("L'adresse e-mail est invalide.");
+    const email = value.trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 255) {
+        fail("L'adresse e-mail est invalide.");
+    }
+    return email;
+}
+
+function optionalEmail(value) {
+    if (value === undefined || value === null || value === '') return null;
+    return normalizeEmail(value);
+}
+
+function optionalNumber(value, field, { min = 0, max = Number.MAX_SAFE_INTEGER } = {}) {
+    if (value === undefined || value === null || value === '') return null;
+    const parsed = Number(value);
+    if (!Number.isFinite(parsed) || parsed < min || parsed > max) {
+        fail(`${field} invalide.`);
+    }
+    return parsed;
+}
+
+function validateRegister(body = {}) {
+    const phone = normalizePhone(body.phone);
+    if (!body.email || (typeof body.email === 'string' && !body.email.trim())) {
+        fail("L'adresse e-mail est requise.");
+    }
+    const email = normalizeEmail(body.email);
+    const name = requireString(body.name, 'Le nom', { min: 2, max: 120 });
+    const password = requireString(body.password, 'Le mot de passe', { min: 8, max: 72 });
+    const role = body.role || 'driver';
+    if (!['driver', 'mechanic'].includes(role)) fail('Le rôle doit être driver ou mechanic.');
+
+    return {
+        phone,
+        email,
+        name,
+        password,
+        role,
+        workshopName: optionalString(body.workshopName, "Le nom de l'atelier", 120),
+        neighborhood: optionalString(body.neighborhood, 'Le quartier', 120),
+        cniNumber: optionalString(body.cniNumber, 'Le numéro CNI', 40),
+        basePrice: optionalNumber(body.basePrice, 'Le prix de base', { min: 0, max: 10_000_000 }) || 5000,
+    };
+}
+
+function validateLogin(body = {}) {
+    const rawIdentifier = body.email ?? body.identifier ?? body.phone;
+    if (typeof rawIdentifier !== 'string' || !rawIdentifier.trim()) {
+        fail('Email ou numéro de téléphone requis.');
+    }
+    const trimmed = rawIdentifier.trim();
+    const isEmail = trimmed.includes('@');
+    return {
+        identifier: isEmail ? normalizeEmail(trimmed) : normalizePhone(trimmed),
+        identifierType: isEmail ? 'email' : 'phone',
+        password: requireString(body.password, 'Le mot de passe', { min: 1, max: 72 }),
+    };
+}
+
+function validateLocation(body = {}) {
+    if (body.latitude === undefined || body.latitude === null || body.latitude === ''
+        || body.longitude === undefined || body.longitude === null || body.longitude === '') {
+        fail('La latitude et la longitude sont requises.');
+    }
+
+    const latitude = Number(body.latitude);
+    const longitude = Number(body.longitude);
+
+    if (!Number.isFinite(latitude) || latitude < -90 || latitude > 90) {
+        fail('La latitude est invalide.');
+    }
+    if (!Number.isFinite(longitude) || longitude < -180 || longitude > 180) {
+        fail('La longitude est invalide.');
+    }
+
+    return { latitude, longitude };
+}
+
+function validateProfileUpdate(body = {}) {
+    const data = {};
+    if (body.name !== undefined) data.name = requireString(body.name, 'Le nom', { min: 2, max: 120 });
+    if (body.email !== undefined) data.email = optionalEmail(body.email);
+    if (body.workshopName !== undefined) data.workshopName = optionalString(body.workshopName, "Le nom de l'atelier", 120);
+    if (body.neighborhood !== undefined) data.neighborhood = optionalString(body.neighborhood, 'Le quartier', 120);
+    if (body.cniNumber !== undefined) data.cniNumber = optionalString(body.cniNumber, 'Le numéro CNI', 40);
+    if (body.basePrice !== undefined) {
+        data.basePrice = optionalNumber(body.basePrice, 'Le prix de base', { min: 0, max: 10_000_000 });
+    }
+    if (body.isAvailable !== undefined) {
+        if (typeof body.isAvailable !== 'boolean') fail('isAvailable doit être un booléen.');
+        data.isAvailable = body.isAvailable;
+    }
+    if (!Object.keys(data).length) fail('Aucune donnée à mettre à jour.');
+    return data;
+}
+
+function validateIntervention(body = {}) {
+    return {
+        panneType: requireString(body.panneType, 'Le type de panne', { min: 2, max: 80 }),
+        description: optionalString(body.description, 'La description', 2000),
+        latitude: optionalNumber(body.latitude, 'La latitude', { min: -90, max: 90 }),
+        longitude: optionalNumber(body.longitude, 'La longitude', { min: -180, max: 180 }),
+        address: optionalString(body.address, "L'adresse", 255),
+        estimatedPrice: optionalNumber(body.estimatedPrice, 'Le prix estimé', { min: 0, max: 10_000_000 }),
+        mechanicId: optionalUuid(body.mechanicId, 'Le mécanicien'),
+    };
+}
+
+function validateStatusUpdate(body = {}) {
+    const status = body.status;
+    if (!STATUSES.includes(status)) fail('Statut invalide.');
+    return { status };
+}
+
+function validateReview(body = {}) {
+    const rating = Number(body.rating);
+    if (!Number.isInteger(rating) || rating < 1 || rating > 5) {
+        fail('La note doit être un entier entre 1 et 5.');
+    }
+    return {
+        mechanicId: requireUuid(body.mechanicId, 'Le mécanicien'),
+        interventionId: optionalUuid(body.interventionId, "L'intervention"),
+        rating,
+        comment: optionalString(body.comment, "Le commentaire", 1000),
+    };
+}
+
+function validateMessage(body = {}) {
+    return {
+        to: requireUuid(body.to, 'Le destinataire'),
+        body: requireString(body.body, 'Le message', { min: 1, max: 2000 }),
+    };
+}
+
+function validateForgotPassword(body = {}) {
+    return { email: normalizeEmail(body.email) };
+}
+
+function validateResetPassword(body = {}) {
+    return {
+        token: requireString(body.token, 'Le token', { min: 20, max: 200 }),
+        password: requireString(body.password, 'Le mot de passe', { min: 8, max: 72 }),
+    };
+}
+
+function validateChangePassword(body = {}) {
+    return {
+        currentPassword: requireString(body.currentPassword, 'Le mot de passe actuel', { min: 1, max: 72 }),
+        newPassword: requireString(body.newPassword, 'Le nouveau mot de passe', { min: 8, max: 72 }),
+    };
+}
+
+function validateDeleteAccount(body = {}) {
+    return {
+        password: requireString(body.password, 'Le mot de passe', { min: 1, max: 72 }),
+    };
+}
+
+module.exports = {
+    ROLES,
+    STATUSES,
+    isUuid,
+    normalizePhone,
+    validateRegister,
+    validateLogin,
+    validateLocation,
+    validateProfileUpdate,
+    validateIntervention,
+    validateStatusUpdate,
+    validateReview,
+    validateMessage,
+    validateForgotPassword,
+    validateResetPassword,
+    validateChangePassword,
+    validateDeleteAccount,
+};
