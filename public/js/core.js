@@ -10,12 +10,12 @@ const API_BASE = (window.API_BASE_URL || (window.location.origin && /^https?:/.t
     ? window.location.origin
     : 'http://localhost:5000')).replace(/\/$/, '');
 
-// Les comptes de démonstration ne sont proposés qu'en local (localhost) :
-// en production / chez les testeurs, seuls les vrais comptes sont utilisés.
+// Les comptes de démonstration sont proposés en local (localhost) et sur
+// l'hébergement statique GitHub Pages (sans backend disponible).
 const DEMO_ENABLED = (() => {
     try {
         const host = (window.location.hostname || '').toLowerCase();
-        return host === 'localhost' || host === '127.0.0.1' || host === '::1';
+        return host === 'localhost' || host === '127.0.0.1' || host === '::1' || host.endsWith('.github.io');
     } catch (_) {
         return false;
     }
