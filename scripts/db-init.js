@@ -11,13 +11,23 @@ const path = require('path');
 const bcrypt = require('bcryptjs');
 const { Client } = require('pg');
 
-const DB = {
-  host: process.env.DB_HOST || 'localhost',
-  port: Number(process.env.DB_PORT || 5432),
-  user: process.env.DB_USER || 'app_user',
-  password: process.env.DB_PASSWORD || 'depannage123',
-  database: process.env.DB_NAME || 'depannage_db',
-};
+// Si DATABASE_URL est définie (ex. Neon, Render, Vercel), on l'utilise
+// telle quelle : pas de création de rôle/base (déjà fournis par l'hébergeur).
+const DATABASE_URL = process.env.DATABASE_URL || null;
+const DB = DATABASE_URL
+  ? {
+      connectionString: DATABASE_URL,
+      ssl: (process.env.DB_SSL === 'true' || /sslmode=require/.test(DATABASE_URL))
+        ? { rejectUnauthorized: false }
+        : undefined,
+    }
+  : {
+      host: process.env.DB_HOST || 'localhost',
+      port: Number(process.env.DB_PORT || 5432),
+      user: process.env.DB_USER || 'app_user',
+      password: process.env.DB_PASSWORD || 'depannage123',
+      database: process.env.DB_NAME || 'depannage_db',
+    };
 
 // Connexion administrateur (uniquement pour CREATE ROLE / CREATE DATABASE).
 const ADMIN = {
@@ -150,7 +160,11 @@ async function seedDemoData() {
 }
 
 (async () => {
-  await ensureRoleAndDatabase();
+  if (DATABASE_URL) {
+    console.log('ℹ️  DATABASE_URL détectée : création rôle/base ignorée (hébergeur externe).');
+  } else {
+    await ensureRoleAndDatabase();
+  }
   await applySchema();
   await seedDemoData();
   console.log('🎉 Base de données initialisée');
