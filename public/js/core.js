@@ -12,14 +12,32 @@ const API_BASE = (window.API_BASE_URL || (window.location.origin && /^https?:/.t
 
 // Les comptes de démonstration sont proposés en local (localhost) et sur
 // l'hébergement statique GitHub Pages (sans backend disponible).
-const DEMO_ENABLED = (() => {
+const STATIC_HOST = (() => {
     try {
-        const host = (window.location.hostname || '').toLowerCase();
-        return host === 'localhost' || host === '127.0.0.1' || host === '::1' || host.endsWith('.github.io');
+        return (window.location.hostname || '').toLowerCase().endsWith('.github.io');
     } catch (_) {
         return false;
     }
 })();
+
+const DEMO_ENABLED = (() => {
+    try {
+        const host = (window.location.hostname || '').toLowerCase();
+        return host === 'localhost' || host === '127.0.0.1' || host === '::1' || STATIC_HOST;
+    } catch (_) {
+        return false;
+    }
+})();
+
+// Sur l'hébergement statique (GitHub Pages), aucun POST /api n'est possible :
+// le serveur répond 405. On bascule donc les identifiants démo connus en
+// mode démo local, et tout autre appel API affiche un message clair.
+const DEMO_ONLY_MESSAGE = 'Version démo hébergée sans serveur : utilisez les boutons Chauffeur / Mécanicien / Admin ou « Continuer en invité ».';
+const DEMO_CREDENTIALS = {
+    '771234567': 'driver',
+    '770000000': 'mechanic',
+    '772222222': 'admin'
+};
 
 // ---------------------------------------------------------------------------
 // Données de démonstration (utilisées sans API / sans base de données)
@@ -290,6 +308,9 @@ function showWidget(visible) {
 // ---------------------------------------------------------------------------
 
 async function api(path, options) {
+    // Hébergement statique : aucun backend, un fetch POST renverrait 405.
+    if (STATIC_HOST) throw new Error(DEMO_ONLY_MESSAGE);
+
     const opts = options || {};
     const headers = {
         'Content-Type': 'application/json',
@@ -498,6 +519,12 @@ function boot() {
     }
     if (demoSession && !DEMO_ENABLED) {
         localStorage.removeItem('demo_session');
+    }
+
+    // Sur l'hébergement statique, un token réel stocké est inexploitable
+    // (pas d'API) : on repart sur l'écran de connexion sans appel réseau.
+    if (STATIC_HOST && APP.token) {
+        clearSession();
     }
 
     if (APP.token) {
@@ -781,6 +808,18 @@ async function login() {
         return;
     }
 
+    // Hébergement statique (GitHub Pages) : pas de POST /api (405).
+    // Les identifiants démo connus ouvrent le mode démo local.
+    if (STATIC_HOST) {
+        const demoRole = DEMO_CREDENTIALS[String(phone).replace(/\s+/g, '')];
+        if (demoRole && password === '1234') {
+            enterDemo(demoRole);
+            return;
+        }
+        showToast(DEMO_ONLY_MESSAGE, true);
+        return;
+    }
+
     const button = document.getElementById('loginBtn');
     if (button) {
         button.disabled = true;
@@ -827,6 +866,12 @@ async function register() {
     }
     if (password.length < 8) {
         showToast('Le mot de passe doit contenir au moins 8 caractères.', true);
+        return;
+    }
+
+    // Hébergement statique (GitHub Pages) : pas de POST /api (405).
+    if (STATIC_HOST) {
+        showToast(DEMO_ONLY_MESSAGE, true);
         return;
     }
 
