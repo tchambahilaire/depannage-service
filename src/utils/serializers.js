@@ -39,6 +39,7 @@ function mapMechanic(row) {
         neighborhood: row.neighborhood || '',
         rating: Number(row.rating || 5),
         reviewCount: Number(row.review_count || 0),
+        totalJobs: Number(row.total_jobs || 0),
         isAvailable: row.is_available !== false,
         verified: row.verified === true,
         latitude: row.latitude === null || row.latitude === undefined ? null : Number(row.latitude),
@@ -67,6 +68,9 @@ function mapIntervention(row) {
         estimatedPrice: row.estimated_price === null || row.estimated_price === undefined
             ? null
             : Number(row.estimated_price),
+        finalPrice: row.final_price === null || row.final_price === undefined
+            ? null
+            : Number(row.final_price),
         createdAt: row.created_at || null,
         updatedAt: row.updated_at || null,
     };

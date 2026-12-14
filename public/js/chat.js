@@ -55,6 +55,28 @@ async function showChat(peerId) {
         ? (knownPresence.online ? 'En ligne' : 'Hors ligne')
         : (peerLastSeenAt ? 'Vu ' + formatDate(peerLastSeenAt) + ' à ' + formatTime(peerLastSeenAt) : '');
 
+    // Photos avant/après de l'intervention liée à cette conversation.
+    let mediaHtml = '';
+    const relatedIntervention = (APP.interventions || []).find((i) =>
+        (i.driverId === APP.user.id && i.mechanicId === APP.activePeer)
+        || (i.mechanicId === APP.user.id && i.driverId === APP.activePeer));
+    if (relatedIntervention) {
+        try {
+            let media = [];
+            if (APP.demo || APP.guest) {
+                media = (readJson('demo_media', {}))[relatedIntervention.id] || [];
+            } else {
+                const data = await api('/interventions/' + encodeURIComponent(relatedIntervention.id) + '/media');
+                media = data.media || [];
+            }
+            if (media.length) {
+                mediaHtml = '<div class="chat-media">' + media.map((m) =>
+                    `<a href="${esc(m.dataUrl)}" target="_blank" rel="noopener"><img src="${esc(m.dataUrl)}" alt="Photo ${m.kind === 'after' ? 'après réparation' : 'de la panne'}" loading="lazy"></a>`
+                ).join('') + '</div>';
+            }
+        } catch (_) { mediaHtml = ''; }
+    }
+
     const body = `
         <label class="field">
             <span>Conversation avec</span>
@@ -75,6 +97,7 @@ async function showChat(peerId) {
                 <button class="btn-ghost" style="width:auto;min-height:36px;margin:0;padding:0 12px;font-size:.78rem" onclick="refreshChat()"><i class="fas fa-rotate"></i></button>
             </div>
         </div>
+        ${mediaHtml}
         <div class="chat-container">
             <div class="chat-messages" id="chatMessages">
                 ${messages.length ? messages.map(messageBubbleHtml).join('') : `<div class="empty-state"><i class="fas fa-message"></i>Démarrez la conversation avec ${esc(contact ? contact.name : 'ce contact')}.</div>`}
@@ -140,10 +163,11 @@ async function sendChatMessage() {
 // Notifications
 // ---------------------------------------------------------------------------
 
-function showNotifications() {
+async function showNotifications() {
     if (!APP.user) return renderAuth();
+    await fetchServerNotifications();
+    if (!APP.user) return;
     const items = APP.notifications.slice();
-    APP.notifications.forEach((notification) => { notification.read = true; });
 
     const body = `
         <div class="card-head">
@@ -153,9 +177,9 @@ function showNotifications() {
             </button>
         </div>
         ${items.length ? items.map((notification) => `
-            <div class="notification-item ${notification.type === 'urgent' ? 'notification-urgent' : (notification.type === 'broadcast' ? 'notification-broadcast' : '')}">
-                <strong>${esc(notification.title)}</strong>
-                <div><small>${esc(notification.message)}</small></div>
+            <div class="notification-item ${notification.type === 'urgent' ? 'notification-urgent' : (notification.type === 'broadcast' ? 'notification-broadcast' : '')}" ${notification.interventionId ? `role="button" tabindex="0" style="cursor:pointer" onclick="onNotificationClick('${esc(notification.id)}')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();onNotificationClick('${esc(notification.id)}')}"` : ''}>
+                <strong>${esc(notification.title)}${notification.read ? '' : ' •'}</strong>
+                <div><small>${esc(notification.message || notification.body || '')}</small></div>
                 <div><small>${formatDate(notification.createdAt)}</small></div>
             </div>
         `).join('') : '<div class="empty-state"><i class="fas fa-bell-slash"></i>Aucune notification.</div>'}
@@ -164,8 +188,29 @@ function showNotifications() {
     updateNotificationBadge();
 }
 
-function markNotificationsRead() {
-    APP.notifications.forEach((notification) => { notification.read = true; });
+async function onNotificationClick(id) {
+    const notification = APP.notifications.find((n) => n.id === id);
+    if (notification) notification.read = true;
+    updateNotificationBadge();
+    if (!APP.demo && !APP.guest && /^[0-9a-f-]{36}$/i.test(id || '')) {
+        try { await api('/notifications/' + encodeURIComponent(id) + '/read', { method: 'POST' }); } catch (_) { /* best effort */ }
+    }
+    const interventionId = notification && notification.interventionId;
+    const intervention = interventionId ? APP.interventions.find((i) => i.id === interventionId) : null;
+    if (intervention) {
+        const peerId = APP.user.role === 'driver' ? intervention.mechanicId : intervention.driverId;
+        if (peerId) return startChatWith(peerId);
+    }
+    return renderDashboard();
+}
+
+async function markNotificationsRead() {
+    if (!APP.demo && !APP.guest) {
+        try { await api('/notifications/read', { method: 'POST' }); } catch (_) { /* best effort */ }
+        await fetchServerNotifications();
+    } else {
+        APP.notifications.forEach((notification) => { notification.read = true; });
+    }
     updateNotificationBadge();
     showToast('Notifications marquées comme lues.');
     showNotifications();
@@ -250,17 +295,28 @@ function sendSupportMessage() {
 // Avis
 // ---------------------------------------------------------------------------
 
-function reviewFormHtml() {
+function openReviewModal(interventionId, mechanicId) {
+    APP.reviewContext = { interventionId: interventionId, mechanicId: mechanicId };
+    APP.reviewRating = 5;
+    showModal('Noter le mécanicien', reviewFormHtml(true), '');
+}
+
+function reviewFormHtml(contextual) {
+    const ctx = contextual ? APP.reviewContext : null;
+    const ctxMechanic = ctx ? APP.mechanics.find((m) => m.id === ctx.mechanicId) : null;
+    const mechanicField = ctx
+        ? `<div class="field"><span>Mécanicien</span><div><strong>${esc(ctxMechanic ? ctxMechanic.name : 'Votre mécanicien')}</strong></div></div>`
+        : `<label class="field">
+            <span>Mécanicien</span>
+            <select id="reviewMechanic">
+                ${availableMechanics().map((mechanic) => `<option value="${esc(mechanic.id)}">${esc(mechanic.name)} — ${esc(mechanic.workshop || 'Atelier')}</option>`).join('')}
+            </select>
+        </label>`;
     return `
         <form onsubmit="event.preventDefault(); submitReview();" style="margin-bottom:18px;">
-            <label class="field">
-                <span>Mécanicien</span>
-                <select id="reviewMechanic">
-                    ${availableMechanics().map((mechanic) => `<option value="${esc(mechanic.id)}">${esc(mechanic.name)} — ${esc(mechanic.workshop || 'Atelier')}</option>`).join('')}
-                </select>
-            </label>
-            <div class="rating-stars" id="reviewStars">
-                ${[1, 2, 3, 4, 5].map((value) => `<span class="star ${value <= APP.reviewRating ? 'active' : ''}" onclick="selectReviewRating(${value})"><i class="fas fa-star"></i></span>`).join('')}
+            ${mechanicField}
+            <div class="rating-stars" id="reviewStars" role="radiogroup" aria-label="Votre note">
+                ${[1, 2, 3, 4, 5].map((value) => `<span class="star ${value <= APP.reviewRating ? 'active' : ''}" role="radio" aria-checked="${value === APP.reviewRating}" tabindex="0" aria-label="${value} étoile(s)" onclick="selectReviewRating(${value})" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();selectReviewRating(${value})}"><i class="fas fa-star"></i></span>`).join('')}
             </div>
             <label class="field">
                 <span>Commentaire (optionnel)</span>
@@ -306,14 +362,22 @@ function selectReviewRating(value) {
     APP.reviewRating = Number(value);
     document.querySelectorAll('#reviewStars .star').forEach((star, index) => {
         star.classList.toggle('active', index < APP.reviewRating);
+        star.setAttribute('aria-checked', String(index === APP.reviewRating - 1));
     });
 }
 
 async function submitReview() {
-    const mechanicId = document.getElementById('reviewMechanic')?.value;
+    const ctx = APP.reviewContext;
+    const mechanicId = ctx ? ctx.mechanicId : document.getElementById('reviewMechanic')?.value;
     const comment = document.getElementById('reviewComment')?.value.trim();
     if (!mechanicId) {
         showToast('Sélectionnez un mécanicien.', true);
+        return;
+    }
+    if (!ctx && !APP.demo && !APP.guest) {
+        // Hors contexte intervention, le serveur exige une intervention
+        // terminée : on guide vers le bouton « Noter » de l'intervention.
+        showToast('Notez le mécanicien depuis votre intervention terminée (bouton « Noter »).', true);
         return;
     }
 
@@ -322,6 +386,7 @@ async function submitReview() {
             const mechanic = APP.mechanics.find((item) => item.id === mechanicId);
             APP.reviews.unshift({
                 id: 'review-' + Date.now(),
+                interventionId: ctx ? ctx.interventionId : null,
                 authorId: APP.user.id,
                 authorName: APP.user.name,
                 mechanicId: mechanicId,
@@ -334,12 +399,23 @@ async function submitReview() {
         } else {
             await api('/reviews', {
                 method: 'POST',
-                body: { mechanicId: mechanicId, rating: APP.reviewRating, comment: comment || undefined }
+                body: {
+                    mechanicId: mechanicId,
+                    interventionId: ctx.interventionId,
+                    rating: APP.reviewRating,
+                    comment: comment || undefined
+                }
             });
         }
         addNotification('Avis', 'Merci pour votre évaluation.');
         showToast('Avis publié, merci !');
-        await showReviews();
+        if (ctx) {
+            APP.reviewContext = null;
+            closeModal();
+            await renderDashboard();
+        } else {
+            await showReviews();
+        }
     } catch (error) {
         showToast(error.message, true);
     }
@@ -392,6 +468,12 @@ function showSecuritySettings() {
                 <i class="fas fa-circle-info"></i> Le changement de mot de passe et la suppression de compte sont disponibles avec un compte réel connecté (mode API).
             </div>
         ` : `
+            <div class="card-head" style="margin-top:26px;">
+                <h3>Notifications push</h3>
+            </div>
+            <p style="font-size:.82rem;color:var(--muted);margin:0 0 12px">Recevez les demandes, messages et appels manqués même application fermée. L'autorisation du navigateur ne sera demandée qu'au clic ci-dessous.</p>
+            <button class="btn-primary" type="button" onclick="registerPushNotifications(true)"><i class="fas fa-bell"></i> Activer les notifications push</button>
+
             <div class="card-head" style="margin-top:26px;">
                 <h3>Changer le mot de passe</h3>
             </div>
@@ -614,8 +696,8 @@ function showPaymentAPIs() {
             <span>Montant estimé</span>
             <span class="price" id="paymentPrice">${formatCFA(APP.selectedPrice)}</span>
         </div>
-        <div class="qr-code">Scannez le QR code<br>pour payer l'intervention</div>
-        <small>Les intégrations Orange Money, Wave et carte bancaire sont prêtes à être connectées en production.</small>
+        <div class="qr-code">Paiement à la fin de l'intervention<br><small>(confirmez le moyen de paiement avec le mécanicien — aucun débit automatique depuis l'application)</small></div>
+        <small>Aucun paiement n'est prélevé par l'application : le règlement s'effectue directement avec le mécanicien selon le moyen choisi ci-dessus.</small>
     `;
     renderSubview('Paiements', 'Payez vos interventions en toute sécurité.', body);
 }
@@ -629,6 +711,51 @@ function selectPayment(methodId) {
     showToast('Paiement sélectionné : ' + (method ? method.label : methodId));
 }
 
+function loadHtml2pdf() {
+    return new Promise((resolve, reject) => {
+        if (window.html2pdf) return resolve();
+        const script = document.createElement('script');
+        script.src = 'https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js';
+        script.onload = () => resolve();
+        script.onerror = () => reject(new Error('html2pdf indisponible'));
+        document.head.appendChild(script);
+    });
+}
+
+async function downloadInvoicePDF(id) {
+    const item = APP.interventions.find((it) => it.id === id);
+    if (!item) return showToast('Facture introuvable.', true);
+    const price = item.finalPrice !== null && item.finalPrice !== undefined ? item.finalPrice : item.estimatedPrice;
+    const el = document.createElement('div');
+    el.style.cssText = 'padding:24px;font-family:Arial,sans-serif;color:#111;background:#fff;';
+    el.innerHTML = '<h2>Facture — Dépannage Service</h2>'
+        + '<p>Intervention : ' + esc(serviceLabel(item.panneType)) + '<br>'
+        + 'Date : ' + esc(formatDate(item.createdAt)) + '<br>'
+        + 'Adresse : ' + esc(item.address || '—') + '<br>'
+        + 'Chauffeur : ' + esc(item.driverName || APP.user.name || '—') + '<br>'
+        + 'Mécanicien : ' + esc(item.mechanicName || '—') + '<br>'
+        + 'Description : ' + esc(item.description || '—') + '</p>'
+        + '<h3>Montant : ' + formatCFA(price) + '</h3>'
+        + (item.finalPrice !== null && item.finalPrice !== undefined
+            ? '<p>Estimation initiale : ' + formatCFA(item.estimatedPrice) + '</p>' : '')
+        + '<p style="color:#555;font-size:12px">Document généré le ' + esc(formatDate(new Date().toISOString())) + '</p>';
+    document.body.appendChild(el);
+    try {
+        await loadHtml2pdf();
+        await window.html2pdf().set({
+            margin: 10,
+            filename: 'facture-' + String(id).slice(0, 8) + '.pdf',
+            image: { type: 'jpeg', quality: 0.9 },
+            html2canvas: { scale: 2 },
+            jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' }
+        }).from(el).save();
+    } catch (_) {
+        window.print();
+    } finally {
+        el.remove();
+    }
+}
+
 async function showInvoices() {
     if (!APP.user) return renderAuth();
     let invoices = APP.interventions.filter((item) => item.status === 'completed');
@@ -638,7 +765,8 @@ async function showInvoices() {
         invoices = invoices.filter((item) => item.driverId === APP.user.id);
     }
 
-    const total = invoices.reduce((sum, item) => sum + Number(item.estimatedPrice || 0), 0);
+    const priceOf = (item) => Number((item.finalPrice !== null && item.finalPrice !== undefined ? item.finalPrice : item.estimatedPrice) || 0);
+    const total = invoices.reduce((sum, item) => sum + priceOf(item), 0);
     const body = `
         <div class="card-head">
             <h3>Factures</h3>
@@ -652,8 +780,9 @@ async function showInvoices() {
                     <div><small>Mécanicien : ${esc(item.mechanicName || '—')}</small></div>
                 </div>
                 <div style="text-align:right;flex:0 0 auto;">
-                    <strong style="color:var(--primary-strong)">${formatCFA(item.estimatedPrice)}</strong>
-                    <div><button class="btn-ghost" style="width:auto;min-height:32px;margin:6px 0 0;padding:0 10px;font-size:.72rem" onclick="window.print()"><i class="fas fa-download"></i> Télécharger</button></div>
+                    <strong style="color:var(--primary-strong)">${formatCFA(priceOf(item))}</strong>
+                    ${item.finalPrice !== null && item.finalPrice !== undefined ? `<div><small>estimé ${formatCFA(item.estimatedPrice)}</small></div>` : ''}
+                    <div><button class="btn-ghost" style="width:auto;min-height:32px;margin:6px 0 0;padding:0 10px;font-size:.72rem" onclick="downloadInvoicePDF('${esc(item.id)}')"><i class="fas fa-download"></i> PDF</button></div>
                 </div>
             </div>
         `).join('') : '<div class="empty-state"><i class="fas fa-file-invoice"></i>Aucune facture disponible pour le moment.</div>'}
@@ -894,9 +1023,26 @@ function stopTrackingMap() {
     APP.mapFitted = false;
 }
 
+function assignedMechanicForTracking() {
+    if (!APP.user || APP.user.role !== 'driver') return null;
+    const active = APP.interventions.find((i) =>
+        i.driverId === APP.user.id && i.mechanicId && ['pending', 'accepted', 'en_route'].includes(i.status));
+    if (!active) return null;
+    const fromList = APP.mechanics.find((m) => m.id === active.mechanicId);
+    const contact = APP.trackingContact && APP.trackingContact.id === active.mechanicId ? APP.trackingContact : null;
+    return { ...(fromList || { id: active.mechanicId, name: active.mechanicName }), ...(contact || {}) };
+}
+
+function trackingMechanicsList() {
+    const assigned = assignedMechanicForTracking();
+    if (assigned) return hasCoordinates(assigned) ? [assigned] : [];
+    return availableMechanics().filter(hasCoordinates);
+}
+
 function showTrackingMap() {
     if (!APP.user) return renderAuth();
-    const located = availableMechanics().filter(hasCoordinates).length;
+    const located = trackingMechanicsList().length;
+    const assigned = assignedMechanicForTracking();
     const body = `
         <div class="card-head">
             <h3>Suivi GPS</h3>
@@ -907,7 +1053,7 @@ function showTrackingMap() {
             <i class="fas fa-location-crosshairs fa-spin"></i> Localisation GPS en cours…
         </div>
     `;
-    renderSubview('Suivi GPS', 'Votre position et les mécaniciens disponibles autour de vous.', body);
+    renderSubview('Suivi GPS', assigned ? 'Votre position et celle de votre mécanicien assigné.' : 'Votre position et les mécaniciens disponibles autour de vous.', body);
 
     setTimeout(initTrackingMap, 80);
 }
@@ -932,7 +1078,7 @@ function updateMapHint(mechanicCount, hasDriverPosition) {
 
 function drawTrackingMarkersGoogle() {
     clearGoogleTrackingOverlays();
-    const mechanics = availableMechanics().filter(hasCoordinates);
+    const mechanics = trackingMechanicsList();
     const bounds = new google.maps.LatLngBounds();
     let pointCount = 0;
 
@@ -1006,7 +1152,7 @@ function drawTrackingMarkers() {
     if (!APP.map || !APP.mapLayer || typeof L === 'undefined') return;
 
     APP.mapLayer.clearLayers();
-    const mechanics = availableMechanics().filter(hasCoordinates);
+    const mechanics = trackingMechanicsList();
     const points = [];
 
     mechanics.forEach((mechanic) => {
@@ -1064,6 +1210,17 @@ async function refreshTrackingMap() {
             const data = await api('/mechanics');
             if (Array.isArray(data.mechanics)) APP.mechanics = data.mechanics;
         } catch (_) { /* on garde les dernières positions connues */ }
+
+        // La liste publique ne contient plus les GPS précis : pour le
+        // mécanicien assigné, on récupère sa position via l'endpoint contact.
+        const assigned = assignedMechanicForTracking();
+        if (assigned && assigned.id && !hasCoordinates(assigned)
+            && !(APP.trackingContact && APP.trackingContact.id === assigned.id)) {
+            try {
+                const info = await api('/users/' + encodeURIComponent(assigned.id) + '/contact');
+                if (info.contact) APP.trackingContact = info.contact;
+            } catch (_) { /* position indisponible */ }
+        }
     }
 
     drawTrackingMarkers();

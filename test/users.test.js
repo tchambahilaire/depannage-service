@@ -22,7 +22,16 @@ const driver = {
     last_location_at: null,
     total_jobs: 0,
     total_money: 0,
+    token_version: 0,
     created_at: new Date().toISOString(),
+};
+
+const admin = {
+    ...driver,
+    id: '55555555-5555-4555-8555-555555555555',
+    phone: '772222222',
+    name: 'Admin Test',
+    role: 'admin',
 };
 
 const mechanic = {
@@ -39,6 +48,13 @@ const mechanic = {
 
 const fakeDb = {
     async query(sql, params = []) {
+        if (/SELECT id, role, phone, token_version FROM users/.test(sql)) {
+            const row = [driver, mechanic, admin].find((u) => u.id === params[0]);
+            return row
+                ? { rows: [{ id: row.id, role: row.role, phone: row.phone, token_version: Number(row.token_version || 0) }] }
+                : { rows: [] };
+        }
+
         if (/UPDATE users\s+SET latitude = \$1/.test(sql)) {
             const row = params[2] === driver.id ? driver : null;
             if (!row) return { rows: [] };
@@ -69,7 +85,7 @@ const fakeDb = {
 };
 
 const driverToken = signToken(driver);
-const adminToken = signToken({ ...driver, id: mechanic.id, role: 'admin', phone: '772222222' });
+const adminToken = signToken(admin);
 const mechanicToken = signToken(mechanic);
 
 async function withServer(run) {

@@ -3,9 +3,11 @@ services:
     name: depannage-service
     runtime: node
     plan: free
-    buildCommand: npm install
-    startCommand: node index.js
-    healthCheckPath: /api/health
+    buildCommand: npm ci
+    # `npm start` exécute `prestart` (node scripts/migrate.js) avant le serveur :
+    # les migrations sont donc appliquées à chaque déploiement.
+    startCommand: npm start
+    healthCheckPath: /api/health/live
     envVars:
       - key: NODE_VERSION
         value: 20.17.0
@@ -13,6 +15,12 @@ services:
         value: production
       - key: JWT_SECRET
         generateValue: true
+      # Base de données (Neon recommandé) : renseigner DATABASE_URL
+      # (avec sslmode=require) OU le détail DB_* ci-dessous.
+      - key: DATABASE_URL
+        sync: false
+      - key: DB_SSL
+        sync: false
       - key: DB_HOST
         sync: false
       - key: DB_PORT
@@ -22,4 +30,43 @@ services:
       - key: DB_USER
         sync: false
       - key: DB_PASSWORD
+        sync: false
+      # CORS : domaines réels uniquement en production (pas `*`).
+      - key: CORS_ORIGIN
+        sync: false
+      # URL publique + email transactionnel.
+      - key: APP_URL
+        sync: false
+      - key: LOGIN_MAIL_ENABLED
+        sync: false
+      - key: SMTP_HOST
+        sync: false
+      - key: SMTP_PORT
+        sync: false
+      - key: SMTP_SECURE
+        sync: false
+      - key: SMTP_USER
+        sync: false
+      - key: SMTP_PASS
+        sync: false
+      - key: MAIL_FROM
+        sync: false
+      # Cartes, appels WebRTC, push (optionnels mais déclarés).
+      - key: GOOGLE_MAPS_API_KEY
+        sync: false
+      - key: STUN_URL
+        sync: false
+      - key: TURN_URL
+        sync: false
+      - key: TURN_USERNAME
+        sync: false
+      - key: TURN_CREDENTIAL
+        sync: false
+      - key: TURN_SECRET
+        sync: false
+      - key: VAPID_PUBLIC_KEY
+        sync: false
+      - key: VAPID_PRIVATE_KEY
+        sync: false
+      - key: VAPID_SUBJECT
         sync: false

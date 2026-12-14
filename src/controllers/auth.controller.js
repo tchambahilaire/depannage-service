@@ -4,9 +4,28 @@ const env = require('../config/env');
 const asyncHandler = require('../utils/async-handler');
 const HttpError = require('../utils/http-error');
 const { validateRegister, validateLogin, validateForgotPassword, validateResetPassword } = require('../utils/validate');
-const { signToken } = require('../utils/token');
+const { signToken, newRefreshToken, hashRefreshToken } = require('../utils/token');
 const { newId, mapUser } = require('../utils/serializers');
 const { sendLoginConfirmationEmail, sendWelcomeEmail, sendPasswordResetEmail, sendVerificationEmail } = require('../utils/mailer');
+const { issueTicket } = require('../realtime/wsTickets');
+const { log } = require('../utils/logger');
+
+// Émet un refresh token opaque (30 jours), seul son hash est stocké.
+async function issueRefreshToken(db, userId) {
+    const { raw, hash, expiresAt } = newRefreshToken();
+    await db.query(
+        'INSERT INTO refresh_tokens (id, user_id, token_hash, expires_at) VALUES ($1, $2, $3, $4)',
+        [newId(), userId, hash, expiresAt]
+    );
+    return raw;
+}
+
+async function revokeAllRefreshTokens(db, userId) {
+    await db.query(
+        'UPDATE refresh_tokens SET revoked_at = NOW() WHERE user_id = $1 AND revoked_at IS NULL',
+        [userId]
+    );
+}
 
 exports.register = (db) => asyncHandler(async (req, res) => {
     const data = validateRegister(req.body);
@@ -46,7 +65,6 @@ exports.register = (db) => asyncHandler(async (req, res) => {
 
     const user = result.rows[0];
     if (user.email) {
-        // Email verification token
         try {
             const vToken = crypto.randomBytes(32).toString('hex');
             const vHash = crypto.createHash('sha256').update(vToken).digest('hex');
@@ -55,17 +73,17 @@ exports.register = (db) => asyncHandler(async (req, res) => {
                 `UPDATE users SET email_verification_token_hash=$1, email_verification_expires_at=$2, email_verified=FALSE WHERE id=$3`,
                 [vHash, vExp, user.id]
             );
-            await sendVerificationEmail(user.email, user.name, vToken);
+            // Envoi en arrière-plan : SMTP lent/en panne ne bloque pas l'inscription.
+            sendVerificationEmail(user.email, user.name, vToken)
+                .catch((e) => log('error', 'envoi mail vérification échoué', { error: e.message }));
         } catch (e) {
-            console.error('[auth.register] Erreur envoi mail vérification:', e.message);
+            log('error', 'envoi mail vérification échoué', { error: e.message });
         }
-        try {
-            await sendWelcomeEmail(user.email, user.name);
-        } catch (e) {
-            console.error('[auth.register] Erreur envoi mail bienvenue:', e.message);
-        }
+        sendWelcomeEmail(user.email, user.name)
+            .catch((e) => log('error', 'envoi mail bienvenue échoué', { error: e.message }));
     }
-    res.status(201).json({ success: true, token: signToken(user), user: mapUser(user) });
+    const refreshToken = await issueRefreshToken(db, user.id);
+    res.status(201).json({ success: true, token: signToken(user), refreshToken, user: mapUser(user) });
 });
 
 exports.login = (db) => asyncHandler(async (req, res) => {
@@ -83,19 +101,57 @@ exports.login = (db) => asyncHandler(async (req, res) => {
         throw new HttpError(401, 'Identifiants incorrects.');
     }
 
-    // Envoi email de confirmation de connexion (best-effort)
+    // Confirmation de connexion en arrière-plan (best-effort, non bloquant).
     if (user.email) {
-        try {
-            await sendLoginConfirmationEmail(user.email, user.name, {
-                ip: req.ip || req.headers?.['x-forwarded-for'] || null,
-                userAgent: req.headers?.['user-agent'] || null,
-            });
-        } catch (e) {
-            console.error('[auth.login] Erreur envoi mail confirmation:', e.message);
-        }
+        sendLoginConfirmationEmail(user.email, user.name, {
+            ip: req.ip || req.headers?.['x-forwarded-for'] || null,
+            userAgent: req.headers?.['user-agent'] || null,
+        }).catch((e) => log('error', 'envoi mail confirmation échoué', { error: e.message }));
     }
 
-    res.json({ success: true, token: signToken(user), user: mapUser(user) });
+    const refreshToken = await issueRefreshToken(db, user.id);
+    res.json({ success: true, token: signToken(user), refreshToken, user: mapUser(user) });
+});
+
+// Renouvelle la session : rotation du refresh token (l'ancien est révoqué).
+exports.refresh = (db) => asyncHandler(async (req, res) => {
+    const raw = req.body && req.body.refreshToken;
+    if (typeof raw !== 'string' || raw.length < 20) {
+        throw new HttpError(401, 'Refresh token invalide.');
+    }
+
+    const hash = hashRefreshToken(raw);
+    const result = await db.query(
+        `SELECT u.* FROM refresh_tokens rt
+          JOIN users u ON u.id = rt.user_id
+         WHERE rt.token_hash = $1 AND rt.revoked_at IS NULL AND rt.expires_at > NOW()
+         LIMIT 1`,
+        [hash]
+    );
+    const user = result.rows[0];
+    if (!user) throw new HttpError(401, 'Refresh token invalide ou expiré.');
+
+    await db.query('UPDATE refresh_tokens SET revoked_at = NOW() WHERE token_hash = $1', [hash]);
+    const refreshToken = await issueRefreshToken(db, user.id);
+    res.json({ success: true, token: signToken(user), refreshToken, user: mapUser(user) });
+});
+
+// Déconnexion : révoque le refresh token présenté (appareil courant).
+exports.logout = (db) => asyncHandler(async (req, res) => {
+    const raw = req.body && req.body.refreshToken;
+    if (typeof raw === 'string' && raw.length >= 20) {
+        await db.query(
+            'UPDATE refresh_tokens SET revoked_at = NOW() WHERE token_hash = $1 AND user_id = $2',
+            [hashRefreshToken(raw), req.user.id]
+        );
+    }
+    res.json({ success: true });
+});
+
+// Ticket WebSocket à usage unique (60 s), consommé par la signaling.
+exports.wsTicket = (db) => asyncHandler(async (req, res) => {
+    const ticket = issueTicket(req.user.id);
+    res.json({ success: true, ticket, expiresIn: 60 });
 });
 
 exports.me = (db) => asyncHandler(async (req, res) => {
@@ -128,16 +184,12 @@ exports.forgotPassword = (db) => asyncHandler(async (req, res) => {
         [tokenHash, expiresAt, user.id]
     );
 
-    try {
-        await sendPasswordResetEmail(user.email, user.name, token);
-    } catch (e) {
-        console.error('[auth.forgotPassword] Erreur envoi mail reset:', e.message);
-    }
+    // Le token ne transite QUE par email — jamais dans la réponse HTTP,
+    // quel que soit l'environnement (staging inclus).
+    sendPasswordResetEmail(user.email, user.name, token)
+        .catch((e) => log('error', 'envoi mail reset échoué', { error: e.message }));
 
-    const payload = { ...generic };
-    // En développement, renvoyer le token facilite les tests sans SMTP.
-    if (!env.isProduction) payload.resetToken = token;
-    return res.json(payload);
+    return res.json(generic);
 });
 
 exports.resetPassword = (db) => asyncHandler(async (req, res) => {
@@ -163,10 +215,12 @@ exports.resetPassword = (db) => asyncHandler(async (req, res) => {
             SET password = $1,
                 reset_token_hash = NULL,
                 reset_token_expires_at = NULL,
+                token_version = COALESCE(token_version, 0) + 1,
                 updated_at = NOW()
           WHERE id = $2`,
         [passwordHash, user.id]
     );
+    await revokeAllRefreshTokens(db, user.id);
 
     res.json({ success: true, message: 'Mot de passe réinitialisé. Vous pouvez vous connecter.' });
 });
@@ -204,8 +258,7 @@ exports.resendVerification = (db) => asyncHandler(async (req, res) => {
         `UPDATE users SET email_verification_token_hash=$1, email_verification_expires_at=$2, updated_at=NOW() WHERE id=$3`,
         [vHash, vExp, user.id]
     );
-    await sendVerificationEmail(user.email, user.name, vToken);
-    const payload = { success: true, message: 'Email de vérification envoyé.' };
-    if (!env.isProduction) payload.verificationToken = vToken;
-    res.json(payload);
+    sendVerificationEmail(user.email, user.name, vToken)
+        .catch((e) => log('error', 'envoi mail vérification échoué', { error: e.message }));
+    res.json({ success: true, message: 'Email de vérification envoyé.' });
 });

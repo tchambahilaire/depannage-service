@@ -1,4 +1,127 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 192 192">
-  <rect width="192" height="192" rx="40" fill="#0b1220"/>
-  <text x="96" y="120" font-family="Arial, sans-serif" font-size="72" font-weight="700" fill="#f59e0b" text-anchor="middle">DS</text>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-label="Dépannage Service">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#1b2942"/>
+      <stop offset="100%" stop-color="#0a1120"/>
+    </linearGradient>
+    <linearGradient id="orange" x1="15%" y1="0%" x2="85%" y2="100%">
+      <stop offset="0%" stop-color="#ffb36b"/>
+      <stop offset="40%" stop-color="#f97316"/>
+      <stop offset="100%" stop-color="#e85d04"/>
+    </linearGradient>
+    <linearGradient id="orangeSoft" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#fb923c"/>
+      <stop offset="100%" stop-color="#ea580c"/>
+    </linearGradient>
+    <linearGradient id="shine" x1="0%" y1="0%" x2="30%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+    <filter id="shadow" x="-8%" y="-5%" width="116%" height="125%">
+      <feDropShadow dx="0" dy="6" stdDeviation="6" flood-color="#000000" flood-opacity="0.28"/>
+    </filter>
+    <filter id="orangeGlow" x="-10%" y="-10%" width="120%" height="140%">
+      <feDropShadow dx="0" dy="4" stdDeviation="5" flood-color="#f97316" flood-opacity="0.35"/>
+    </filter>
+  </defs>
+
+  <!-- Background badge -->
+  <rect width="256" height="256" rx="64" fill="url(#bg)"/>
+  <rect x="8" y="8" width="240" height="240" rx="56" fill="none" stroke="#ffffff" stroke-opacity="0.06" stroke-width="2"/>
+  <!-- ambient accents -->
+  <ellipse cx="196" cy="62" rx="70" ry="70" fill="#f97316" opacity="0.08"/>
+  <ellipse cx="52" cy="210" rx="56" ry="56" fill="#60a5fa" opacity="0.05"/>
+
+  <!-- Orange shield/pin badge behind car -->
+  <g filter="url(#orangeGlow)">
+    <path d="M128 44
+             C150 44 176 52 190 66
+             L190 126
+             C190 156 170 178 128 200
+             C86 178 66 156 66 126
+             L66 66
+             C80 52 106 44 128 44 Z" fill="url(#orange)"/>
+    <path d="M128 44
+             C150 44 176 52 190 66
+             L190 126
+             C190 156 170 178 128 200
+             C86 178 66 156 66 126
+             L66 66
+             C80 52 106 44 128 44 Z" fill="url(#shine)"/>
+  </g>
+  <!-- shield inner border -->
+  <path d="M128 54
+           C147 54 168 61 180 73
+           L180 124
+           C180 150 163 168 128 186
+           C93 168 76 150 76 124
+           L76 73
+           C88 61 109 54 128 54 Z" fill="none" stroke="#ffffff" stroke-opacity="0.22" stroke-width="2"/>
+
+  <!-- Car (front/simple, bold white) -->
+  <g fill="#ffffff">
+    <!-- roof/cabin -->
+    <path d="M96 112 L106 90 C108.5 84.5 113 82 119 82 H137 C143 82 147.5 84.5 150 90 L160 112 Z"/>
+    <!-- body -->
+    <rect x="86" y="112" width="84" height="34" rx="8"/>
+    <!-- wheels cutouts (dark) -->
+  </g>
+  <!-- windows -->
+  <path d="M108 95 L114 88 H126 V108 H100 Z" fill="#0f1c30" opacity="0.35"/>
+  <path d="M130 88 H142 L148 95 L156 108 H130 Z" fill="#0f1c30" opacity="0.25"/>
+  <line x1="128" y1="86" x2="128" y2="110" stroke="#f97316" stroke-width="2" opacity="0.35"/>
+
+  <!-- headlights -->
+  <rect x="90" y="120" width="16" height="10" rx="3" fill="#FEF3C7"/>
+  <rect x="150" y="120" width="16" height="10" rx="3" fill="#FEF3C7"/>
+  <!-- grille -->
+  <rect x="118" y="122" width="20" height="14" rx="3" fill="#0f1c30" opacity="0.18"/>
+  <line x1="124" y1="124" x2="124" y2="134" stroke="#0f1c30" stroke-opacity="0.18" stroke-width="1.5"/>
+  <line x1="128" y1="124" x2="128" y2="134" stroke="#0f1c30" stroke-opacity="0.18" stroke-width="1.5"/>
+  <line x1="132" y1="124" x2="132" y2="134" stroke="#0f1c30" stroke-opacity="0.18" stroke-width="1.5"/>
+  <!-- bumper line -->
+  <path d="M92 140 H164" stroke="#0f1c30" stroke-opacity="0.12" stroke-width="2"/>
+
+  <!-- wheels -->
+  <g>
+    <rect x="92" y="142" width="22" height="18" rx="5" fill="#111827"/>
+    <rect x="142" y="142" width="22" height="18" rx="5" fill="#111827"/>
+    <rect x="97" y="146" width="12" height="10" rx="3" fill="#374151"/>
+    <rect x="147" y="146" width="12" height="10" rx="3" fill="#374151"/>
+  </g>
+
+  <!-- Wrench (crossing bottom) - bold, stylish -->
+  <g filter="url(#shadow)">
+    <g transform="translate(128 176) rotate(-35) translate(-128 -176)">
+      <!-- handle -->
+      <rect x="123" y="146" width="10" height="62" rx="5" fill="#ffffff"/>
+      <rect x="124.5" y="148" width="7" height="58" rx="3.5" fill="#e8edf5"/>
+      <!-- wrench head -->
+      <path d="M128 138
+               C118 138 110 146 110 156
+               C110 162 112.5 167.5 116.5 171
+               L122 165
+               C120 162.5 119 159.5 119 156
+               C119 151 123 147 128 147
+               C129.5 147 131 147.4 132.3 148
+               L137 143.2
+               C134.3 140 131.3 138.5 128 138 Z" fill="#ffffff"/>
+      <path d="M128 138
+               C138 138 146 146 146 156
+               C146 162 143.5 167.5 139.5 171
+               L134 165
+               C136 162.5 137 159.5 137 156
+               C137 151 133 147 128 147
+               L128 138 Z" fill="#f1f5f9"/>
+      <!-- bolt hole -->
+      <circle cx="128" cy="156" r="4.5" fill="#d7deea"/>
+    </g>
+  </g>
+
+  <!-- Spark / speed accent -->
+  <path d="M196 92 L204 92 L198 104 L208 104 L192 124 L196 108 L188 108 Z" fill="#FDE68A" opacity="0.95"/>
+  <path d="M196 92 L204 92 L198 104 L208 104 L192 124 L196 108 L188 108 Z" fill="none" stroke="#FBBF24" stroke-width="1" stroke-linejoin="round" opacity="0.7"/>
+
+  <!-- bottom wordmark hint line (subtle) -->
+  <path d="M92 228 H164" stroke="url(#orangeSoft)" stroke-width="3" stroke-linecap="round" opacity="0.55"/>
 </svg>

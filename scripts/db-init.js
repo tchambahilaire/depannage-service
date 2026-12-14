@@ -100,8 +100,10 @@ async function applySchema() {
         ADD COLUMN IF NOT EXISTS email_verification_token_hash TEXT,
         ADD COLUMN IF NOT EXISTS email_verification_expires_at TIMESTAMPTZ,
         ADD COLUMN IF NOT EXISTS last_seen_at TIMESTAMPTZ,
+        ADD COLUMN IF NOT EXISTS token_version INTEGER NOT NULL DEFAULT 0,
         ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     `);
+    await client.query('ALTER TABLE interventions ADD COLUMN IF NOT EXISTS final_price INTEGER');
 
     console.log('✅ Table "users" alignée sur le schéma');
   } finally {
@@ -166,7 +168,15 @@ async function seedDemoData() {
     await ensureRoleAndDatabase();
   }
   await applySchema();
-  await seedDemoData();
+  // Jamais de comptes démo en production (mots de passe publics) sauf
+  // opt-in explicite SEED_DEMO=1. En développement, SEED_DEMO=0 désactive.
+  const shouldSeed = process.env.SEED_DEMO === '1'
+    || (process.env.NODE_ENV !== 'production' && process.env.SEED_DEMO !== '0');
+  if (shouldSeed) {
+    await seedDemoData();
+  } else {
+    console.log('ℹ️  Seed démo ignoré (production ou SEED_DEMO=0). Pour le forcer : SEED_DEMO=1 npm run db:init');
+  }
   console.log('🎉 Base de données initialisée');
 })().catch((err) => {
   console.error('❌ Échec de l\'initialisation :', err.message);

@@ -2,6 +2,8 @@ const { WebSocketServer } = require('ws');
 const env = require('../config/env');
 const { verifyToken } = require('../utils/token');
 const { sendPushToUser } = require('../utils/push');
+const { consumeTicket } = require('./wsTickets');
+const { isUuid } = require('../utils/validate');
 
 const RING_TIMEOUT_MS = Math.max(1000, env.callRingTimeoutMs || 20000);
 
@@ -12,9 +14,11 @@ function safeSend(ws, payload) {
 }
 
 function attachSignaling(server, { db } = {}) {
-  const wss = new WebSocketServer({ server, path: '/ws' });
+  const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 128 * 1024 });
   const clients = new Map(); // userId -> Set<ws>
   const pendingCalls = new Map(); // toUserId -> [{from, name, ts}]
+  const MAX_PENDING_CALLS = 20;
+  const lastSeenTouchedAt = new Map(); // userId -> ts (throttle UPDATE last_seen_at)
 
   function addClient(userId, ws) {
     if (!clients.has(userId)) clients.set(userId, new Set());
@@ -31,8 +35,12 @@ function attachSignaling(server, { db } = {}) {
   function sendToUser(userId, payload) {
     const set = clients.get(userId);
     if (!set) return false;
-    for (const ws of set) safeSend(ws, payload);
-    return set.size > 0;
+    let delivered = false;
+    for (const ws of set) {
+      if (ws.readyState === 1) delivered = true;
+      safeSend(ws, payload);
+    }
+    return delivered;
   }
 
   function isOnline(userId) {
@@ -42,6 +50,10 @@ function attachSignaling(server, { db } = {}) {
 
   async function touchLastSeen(userId) {
     if (!db || !userId) return;
+    const now = Date.now();
+    const last = lastSeenTouchedAt.get(userId) || 0;
+    if (now - last < 60_000) return;
+    lastSeenTouchedAt.set(userId, now);
     try {
       await db.query('UPDATE users SET last_seen_at = NOW(), updated_at = NOW() WHERE id = $1', [userId]);
     } catch (_) { /* best effort */ }
@@ -106,24 +118,55 @@ function attachSignaling(server, { db } = {}) {
     } catch (_) { /* best effort */ }
   }
 
-  wss.on('connection', (ws, req) => {
+  // Heartbeat serveur : termine les connexions zombies (half-open).
+  const heartbeat = setInterval(() => {
+    for (const client of wss.clients) {
+      if (client.isAlive === false) {
+        client.terminate();
+        continue;
+      }
+      client.isAlive = false;
+      try { client.ping(); } catch (_) { /* socket en cours de fermeture */ }
+    }
+  }, 30_000);
+  if (typeof heartbeat.unref === 'function') heartbeat.unref();
+  wss.on('close', () => clearInterval(heartbeat));
+
+  wss.on('connection', async (ws, req) => {
     let userId = null;
 
     try {
       const url = new URL(req.url, 'http://localhost');
+      const ticket = url.searchParams.get('ticket');
       const token = url.searchParams.get('token');
-      if (!token) {
+
+      if (ticket) {
+        // Ticket à usage unique émis après authentification complète.
+        userId = consumeTicket(ticket);
+        if (!userId) throw new Error('ticket invalide');
+      } else if (token) {
+        const payload = verifyToken(token);
+        userId = payload.sub;
+        if (db && typeof db.query === 'function') {
+          const result = await db.query('SELECT token_version FROM users WHERE id = $1 LIMIT 1', [userId]);
+          const row = result.rows[0];
+          if (!row || Number(row.token_version || 0) !== Number(payload.tv ?? 0)) {
+            throw new Error('session révoquée');
+          }
+        }
+      } else {
         safeSend(ws, { type: 'error', message: 'Authentification requise.' });
         ws.close();
         return;
       }
-      const payload = verifyToken(token);
-      userId = payload.sub;
     } catch (error) {
       safeSend(ws, { type: 'error', message: 'Token invalide.' });
       ws.close();
       return;
     }
+
+    ws.isAlive = true;
+    ws.on('pong', () => { ws.isAlive = true; });
 
     ws.userId = userId;
     addClient(userId, ws);
@@ -163,7 +206,7 @@ function attachSignaling(server, { db } = {}) {
       // Relais chat temps réel (le message est déjà sauvegardé via API)
       if (type === 'chat:notify') {
         const to = msg.to;
-        if (to && typeof to === 'string' && to !== userId) {
+        if (isUuid(to) && to !== userId) {
           const delivered = sendToUser(to, { type: 'chat:new', from: userId, message: msg.message || null });
           if (!delivered) {
             const body = (msg.message && msg.message.body) ? String(msg.message.body).slice(0, 120) : 'Nouveau message';
@@ -176,14 +219,17 @@ function attachSignaling(server, { db } = {}) {
       const callTypes = ['call:initiate', 'call:offer', 'call:answer', 'call:ice', 'call:reject', 'call:end'];
       if (callTypes.includes(type)) {
         const to = msg.to;
-        if (!to || typeof to !== 'string') {
-          return safeSend(ws, { type: 'error', message: 'Destinataire manquant.' });
+        if (!isUuid(to)) {
+          return safeSend(ws, { type: 'error', message: 'Destinataire invalide.' });
         }
         if (to === userId) {
           return safeSend(ws, { type: 'error', message: 'Appel vers soi-même impossible.' });
         }
 
         if (type === 'call:initiate') {
+          if ((pendingCalls.get(to) || []).length >= MAX_PENDING_CALLS && !isOnline(to)) {
+            return safeSend(ws, { type: 'error', message: 'Trop d\'appels en attente pour ce destinataire.' });
+          }
           ws.currentCall = { to, callId: await recordCall({ callerId: userId, calleeId: to, status: 'ringing' }), started: Date.now() };
           sendPushToUser(db, to, { title: 'Appel entrant', body: `${msg.name || 'Quelqu’un'} vous appelle sur Dépannage Service`, url: '/' }).catch(() => {});
         }

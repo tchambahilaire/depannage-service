@@ -21,12 +21,18 @@ const userRow = {
     is_available: true,
     total_jobs: 0,
     total_money: 0,
+    token_version: 0,
     created_at: new Date().toISOString(),
 };
 
 const fakeDb = {
     async query(sql, params = []) {
         if (/^\s*SELECT 1/.test(sql)) return { rows: [{ ok: 1 }] };
+        if (/SELECT id, role, phone, token_version FROM users/.test(sql)) {
+            return params[0] === userRow.id
+                ? { rows: [{ id: userRow.id, role: userRow.role, phone: userRow.phone, token_version: 0 }] }
+                : { rows: [] };
+        }
         if (/FROM users WHERE phone = \$1/.test(sql)) {
             return { rows: params[0] === userRow.phone ? [userRow] : [] };
         }

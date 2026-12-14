@@ -35,6 +35,9 @@ module.exports = {
     turnUrl: process.env.TURN_URL || '',
     turnUsername: process.env.TURN_USERNAME || '',
     turnCredential: process.env.TURN_CREDENTIAL || '',
+    // Si défini (secret partagé coturn), des identifiants TURN éphémères
+    // signés HMAC sont servis par /api/config au lieu des statiques.
+    turnSecret: process.env.TURN_SECRET || '',
     // Web Push (base : envoi seulement si les clés VAPID sont configurées)
     vapidPublicKey: process.env.VAPID_PUBLIC_KEY || '',
     vapidPrivateKey: process.env.VAPID_PRIVATE_KEY || '',
@@ -48,6 +51,7 @@ module.exports = {
         user: process.env.DB_USER || 'app_user',
         password: process.env.DB_PASSWORD || 'depannage123',
         connectionString: process.env.DATABASE_URL || null,
-        ssl: process.env.DB_SSL === 'true',
+        ssl: process.env.DB_SSL === 'true'
+            || /sslmode=(require|verify-ca|verify-full)/i.test(process.env.DATABASE_URL || ''),
     },
 };

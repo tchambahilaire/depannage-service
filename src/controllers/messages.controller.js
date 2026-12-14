@@ -2,6 +2,7 @@ const asyncHandler = require('../utils/async-handler');
 const HttpError = require('../utils/http-error');
 const { validateMessage, isUuid } = require('../utils/validate');
 const { newId, mapMessage } = require('../utils/serializers');
+const { notifyUser } = require('../utils/notify');
 
 const WITH_NAMES = `
     SELECT m.*, s.name AS sender_name, r.name AS receiver_name
@@ -18,7 +19,7 @@ exports.list = (db) => asyncHandler(async (req, res) => {
         `${WITH_NAMES}
           WHERE (m.sender_id = $1 AND m.receiver_id = $2)
              OR (m.sender_id = $2 AND m.receiver_id = $1)
-          ORDER BY m.created_at ASC
+          ORDER BY m.created_at DESC, m.id DESC
           LIMIT 200`,
         [req.user.id, peer]
     );
@@ -30,7 +31,8 @@ exports.list = (db) => asyncHandler(async (req, res) => {
         [req.user.id, peer]
     );
 
-    res.json({ success: true, messages: result.rows.map(mapMessage) });
+    // Les 200 derniers messages, replacés en ordre chronologique.
+    res.json({ success: true, messages: result.rows.map(mapMessage).reverse() });
 });
 
 exports.send = (db) => asyncHandler(async (req, res) => {
@@ -48,5 +50,12 @@ exports.send = (db) => asyncHandler(async (req, res) => {
     );
 
     const result = await db.query(`${WITH_NAMES} WHERE m.id = $1 LIMIT 1`, [inserted.rows[0].id]);
+
+    await notifyUser(db, data.to, {
+        type: 'message',
+        title: 'Nouveau message',
+        body: data.body,
+    });
+
     res.status(201).json({ success: true, message: mapMessage(result.rows[0]) });
 });

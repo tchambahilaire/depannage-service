@@ -72,6 +72,11 @@ const DEMO_USERS = {
 
 const APP = {
     token: localStorage.getItem('api_auth_token') || null,
+    refreshToken: localStorage.getItem('api_refresh_token') || null,
+    mechanicSearch: '',
+    reviewContext: null,
+    trackingContact: null,
+    _refreshPromise: null,
     user: null,
     demo: false,
     guest: false,
@@ -307,26 +312,175 @@ function showWidget(visible) {
 // Client API
 // ---------------------------------------------------------------------------
 
-async function api(path, options) {
+// ---------------------------------------------------------------------------
+// Hors-ligne : file persistée des mutations, rejouée au retour du réseau
+// ---------------------------------------------------------------------------
+
+function readOfflineQueue() {
+    return readJson('offline_queue', []);
+}
+
+function enqueueOfflineRequest(path, options) {
+    if (!path || path.startsWith('/auth/')) return;
+    try {
+        const queue = readOfflineQueue();
+        queue.push({
+            path: path,
+            method: (options && options.method) || 'GET',
+            body: (options && options.body) || null,
+            queuedAt: new Date().toISOString()
+        });
+        localStorage.setItem('offline_queue', JSON.stringify(queue.slice(-50)));
+    } catch (_) { /* stockage indisponible */ }
+    updateBanners();
+}
+
+async function flushOfflineQueue() {
+    if (!navigator.onLine || APP.demo || APP.guest || STATIC_HOST || !APP.token) return;
+    const queue = readOfflineQueue();
+    if (!queue.length) return;
+    let sent = 0;
+    const remaining = [];
+    for (const item of queue) {
+        try {
+            await api(item.path, { method: item.method, body: item.body }, true);
+            sent += 1;
+        } catch (error) {
+            if (/hors ligne|injoignable/i.test(error.message || '')) remaining.push(item);
+            // Autre erreur (validation, 401…) : on abandonne l'entrée.
+        }
+    }
+    try {
+        localStorage.setItem('offline_queue', JSON.stringify(remaining));
+    } catch (_) { /* ignore */ }
+    updateBanners();
+    if (sent > 0) showToast(sent + ' demande(s) envoyée(s) au retour du réseau.');
+}
+
+function updateBanners() {
+    const offline = document.getElementById('offlineBanner');
+    if (offline) {
+        const queued = readOfflineQueue().length;
+        offline.classList.toggle('hidden', navigator.onLine);
+        const label = offline.querySelector('[data-offline-label]');
+        if (label) label.textContent = queued > 0
+            ? 'Hors ligne — ' + queued + ' demande(s) en attente d\'envoi.'
+            : 'Hors ligne — vérifiez votre connexion.';
+    }
+    const demo = document.getElementById('demoBanner');
+    if (demo) demo.classList.toggle('hidden', !(APP.demo || APP.guest));
+}
+
+function resetDemoData() {
+    ['demo_interventions', 'demo_messages', 'demo_reviews', 'demo_verifications', 'demo_locations', 'demo_media']
+        .forEach((key) => localStorage.removeItem(key));
+    if (APP.demo || APP.guest) {
+        loadDemoData();
+        if (APP.user && APP.user.role === 'mechanic') {
+            const mechanic = APP.mechanics.find((item) => item.id === APP.user.id);
+            if (mechanic) APP.user.verified = mechanic.verified;
+        }
+        renderDashboard();
+    }
+    showToast('Données de démo réinitialisées.');
+}
+
+function registerConnectionListeners() {
+    window.addEventListener('online', () => { updateBanners(); flushOfflineQueue(); });
+    window.addEventListener('offline', updateBanners);
+    document.addEventListener('keydown', (event) => {
+        if (event.key === 'Escape' && document.getElementById('appModal')) closeModal();
+    });
+    // Clic sur une notification push (service worker) : l'app ouverte se rafraîchit.
+    window.addEventListener('message', (event) => {
+        if (event.data && event.data.type === 'notification-click' && APP.user) {
+            renderDashboard();
+        }
+    });
+}
+
+function registerServiceWorker() {
+    if (!('serviceWorker' in navigator)) return;
+    navigator.serviceWorker.register('sw.js').catch(() => { /* PWA optionnelle */ });
+}
+
+// Renouvelle l'access token via le refresh token (une seule tentative à la fois).
+async function tryRefreshToken() {
+    if (!APP.refreshToken || APP.demo || APP.guest) return false;
+    if (!APP._refreshPromise) {
+        APP._refreshPromise = (async () => {
+            try {
+                const response = await fetch(API_BASE + '/api/auth/refresh', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ refreshToken: APP.refreshToken })
+                });
+                if (!response.ok) return false;
+                const data = await response.json();
+                if (!data.token) return false;
+                APP.token = data.token;
+                localStorage.setItem('api_auth_token', data.token);
+                if (data.refreshToken) {
+                    APP.refreshToken = data.refreshToken;
+                    localStorage.setItem('api_refresh_token', data.refreshToken);
+                }
+                if (data.user) { APP.user = data.user; saveUser(); }
+                return true;
+            } catch (_) {
+                return false;
+            } finally {
+                APP._refreshPromise = null;
+            }
+        })();
+    }
+    return APP._refreshPromise;
+}
+
+async function fetchServerNotifications() {
+    if (!APP.token || APP.demo || APP.guest || STATIC_HOST) return;
+    try {
+        const data = await api('/notifications?limit=50');
+        APP.notifications = (data.notifications || []).map((n) => ({
+            id: n.id,
+            title: n.title,
+            message: n.body || '',
+            body: n.body || '',
+            type: n.type,
+            interventionId: n.interventionId || null,
+            read: n.isRead === true,
+            createdAt: n.createdAt
+        }));
+        updateNotificationBadge();
+    } catch (_) { /* notifications indisponibles */ }
+}
+
+async function api(path, options, isRetry) {
     // Hébergement statique : aucun backend, un fetch POST renverrait 405.
     if (STATIC_HOST) throw new Error(DEMO_ONLY_MESSAGE);
 
     const opts = options || {};
+    const method = (opts.method || 'GET').toUpperCase();
     const headers = {
         'Content-Type': 'application/json',
         ...(APP.token ? { Authorization: 'Bearer ' + APP.token } : {}),
         ...(opts.headers || {})
     };
 
+    if (!navigator.onLine && method !== 'GET') {
+        enqueueOfflineRequest(path, opts);
+        throw new Error('Hors ligne : demande enregistrée, elle sera envoyée au retour du réseau.');
+    }
+
     let response;
     try {
         response = await fetch(API_BASE + '/api' + path, {
-            method: opts.method || 'GET',
+            method: method,
             headers: headers,
             body: opts.body ? JSON.stringify(opts.body) : undefined
         });
     } catch (_) {
-        throw new Error('Serveur API injoignable. Vérifiez que le serveur est bien démarré.');
+        if (method !== 'GET') enqueueOfflineRequest(path, opts);
+        throw new Error('Serveur API injoignable. Vérifiez votre connexion.');
     }
 
     let data = {};
@@ -336,7 +490,12 @@ async function api(path, options) {
         data = {};
     }
 
-    if (response.status === 401 && APP.token) {
+    if (response.status === 401 && APP.token && !isRetry
+        && path !== '/auth/refresh' && path !== '/auth/login' && path !== '/auth/logout') {
+        // Session probablement expirée : un essai silencieux via refresh token.
+        if (await tryRefreshToken()) {
+            return api(path, opts, true);
+        }
         clearSession();
         showToast('Session expirée, veuillez vous reconnecter.', true);
         renderAuth();
@@ -364,6 +523,7 @@ function readStoredUser() {
 
 function clearSession() {
     APP.token = null;
+    APP.refreshToken = null;
     APP.user = null;
     APP.demo = false;
     APP.guest = false;
@@ -372,14 +532,27 @@ function clearSession() {
     stopMechanicLocationTracking();
     stopTrackingMap();
     localStorage.removeItem('api_auth_token');
+    localStorage.removeItem('api_refresh_token');
     localStorage.removeItem('currentUser');
     localStorage.removeItem('demo_session');
+    // Les demandes hors-ligne appartenaient à la session précédente.
+    localStorage.removeItem('offline_queue');
 }
 
-function setAuthToken(token) {
+function setAuthToken(token, refreshToken) {
     APP.token = token || null;
     if (token) localStorage.setItem('api_auth_token', token);
     else localStorage.removeItem('api_auth_token');
+    if (refreshToken !== undefined) {
+        APP.refreshToken = refreshToken || null;
+        if (refreshToken) localStorage.setItem('api_refresh_token', refreshToken);
+        else localStorage.removeItem('api_refresh_token');
+    }
+}
+
+function persistSessionTokens(data) {
+    if (!data) return;
+    setAuthToken(data.token || APP.token, data.refreshToken !== undefined ? data.refreshToken : APP.refreshToken);
 }
 
 function loadDemoData() {
@@ -469,13 +642,28 @@ function enterDemo(role, silent) {
     saveUser();
     showWidget(true);
     if (!silent) showToast('Mode démo : ' + APP.user.name);
+    updateBanners();
     renderDashboard();
 }
 
-function logout() {
+async function logout() {
     try { endCall(true); } catch (_) {}
     if (CALL.ws) { try { CALL.ws.close(); } catch (_) {} CALL.ws = null; CALL.wsReady = false; }
+    if (!APP.demo && !APP.guest && APP.token) {
+        try {
+            await api('/auth/logout', { method: 'POST', body: { refreshToken: APP.refreshToken || undefined } }, true);
+        } catch (_) { /* best effort */ }
+        try {
+            const reg = navigator.serviceWorker ? await navigator.serviceWorker.getRegistration() : null;
+            const sub = reg ? await reg.pushManager.getSubscription() : null;
+            if (sub) {
+                await api('/push/subscribe', { method: 'DELETE', body: { endpoint: sub.endpoint } }, true).catch(() => {});
+                await sub.unsubscribe();
+            }
+        } catch (_) { /* best effort */ }
+    }
     clearSession();
+    updateBanners();
     APP.isLogin = true;
     APP.authView = 'login';
     APP.resetToken = null;
@@ -499,6 +687,8 @@ async function handleEmailVerificationToken(token) {
 
 function boot() {
     applyTheme();
+    registerConnectionListeners();
+    registerServiceWorker();
     loadAppConfig();
     const params = new URLSearchParams(window.location.search || '');
     const verifyEmailToken = params.get('verifyEmailToken');
@@ -760,7 +950,7 @@ function renderAuth() {
         <div class="auth-shell">
             <aside class="auth-brand">
                 <div class="brand-line">
-                    <div class="brand-mark"><i class="fas fa-car-side"></i></div>
+                    <div class="brand-mark brand-mark-logo"><img src="/images/logo.svg" alt="Logo Dépannage Service" width="42" height="42"></div>
                     <div>
                         <div class="brand-name">Dépannage Service</div>
                         <div class="brand-sub">Assistance routière 24/7</div>
@@ -835,11 +1025,10 @@ async function login() {
 
     try {
         const data = await api('/auth/login', { method: 'POST', body: { phone: phone, password: password } });
-        APP.token = data.token;
+        persistSessionTokens(data);
         APP.demo = false;
         APP.guest = false;
         APP.demoLoaded = false;
-        localStorage.setItem('api_auth_token', data.token);
         localStorage.removeItem('demo_session');
         APP.user = data.user;
         saveUser();
@@ -897,9 +1086,8 @@ async function register() {
                 basePrice: role === 'mechanic' && basePrice !== '' ? Number(basePrice) : undefined
             }
         });
-        APP.token = data.token;
+        persistSessionTokens(data);
         APP.demo = false;
-        localStorage.setItem('api_auth_token', data.token);
         localStorage.removeItem('demo_session');
         APP.user = data.user;
         saveUser();

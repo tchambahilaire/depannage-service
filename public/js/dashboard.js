@@ -5,7 +5,7 @@ function headerHtml() {
     return `
         <header class="app-header">
             <div class="brand-line">
-                <div class="brand-mark"><i class="fas ${APP.user.role === 'mechanic' ? 'fa-wrench' : 'fa-car-side'}"></i></div>
+                <div class="brand-mark brand-mark-logo"><img src="/images/logo.svg" alt="Logo Dépannage Service" width="40" height="40"></div>
                 <div>
                     <div class="brand-name">Dépannage Service</div>
                     <div class="brand-sub">${esc(roleName(APP.user.role))}${APP.guest ? ' · invité' : (APP.demo ? ' · démo' : '')}</div>
@@ -45,11 +45,17 @@ function headerHtml() {
 async function loadDashboardData() {
     if (APP.demo || APP.guest) return true;
 
+    const mechQuery = (APP.user && APP.user.latitude !== null && APP.user.longitude !== null
+        && APP.user.latitude !== undefined && APP.user.longitude !== undefined)
+        ? '?lat=' + encodeURIComponent(APP.user.latitude) + '&lng=' + encodeURIComponent(APP.user.longitude)
+        : '';
+
     const results = await Promise.allSettled([
-        api('/mechanics'),
+        api('/mechanics' + mechQuery),
         api('/stats'),
         api('/interventions')
     ]);
+    fetchServerNotifications().catch(() => {});
 
     const mechanics = results[0];
     const stats = results[1];
@@ -93,14 +99,9 @@ function quickActionsHtml() {
         ['showSupport()', 'fa-headset', 'Support'],
         ['showReviews()', 'fa-star', 'Avis'],
         ['showSecuritySettings()', 'fa-shield-alt', 'Sécurité'],
-        ['showPartsCatalog()', 'fa-boxes', 'Pièces'],
         ['showVerification()', 'fa-id-card', 'Vérification'],
         ['showPaymentAPIs()', 'fa-credit-card', 'Paiements'],
-        ['showInsurance()', 'fa-shield-halved', 'Assurance'],
-        ['showPromotions()', 'fa-gift', 'Promotions'],
         ['showInvoices()', 'fa-file-invoice', 'Factures'],
-        ['showPlateScanner()', 'fa-camera', 'Scanner plaque'],
-        ['showCNIHistory()', 'fa-id-card', 'CNI scannées'],
         ['shareLocation()', 'fab fa-whatsapp', 'Partager'],
         ['sendSOS()', 'fa-exclamation-triangle', 'SOS']
     ];
@@ -119,7 +120,7 @@ function serviceCardHtml(type) {
     const service = SERVICES[type];
     const selected = APP.selectedService === type;
     return `
-        <div class="service-card${selected ? ' selected' : ''}" data-service="${type}" onclick="selectService('${type}', ${service.price})">
+        <div class="service-card${selected ? ' selected' : ''}" data-service="${type}" role="button" tabindex="0" aria-pressed="${selected}" aria-label="Choisir ${esc(service.label)}" onclick="selectService('${type}', ${service.price})" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();selectService('${type}', ${service.price})}">
             <span class="service-ico"><i class="fas ${service.icon}"></i></span>
             <span class="service-name">${esc(service.label)}</span>
             <span class="service-price">${formatCFA(service.price)}</span>
@@ -137,29 +138,128 @@ function selectService(type, price) {
     if (priceElement) priceElement.textContent = formatCFA(APP.selectedPrice);
 }
 
-function mechanicsListHtml() {
-    const mechanics = availableMechanics();
-    if (!mechanics.length) {
-        return `<div class="empty-state"><i class="fas fa-wrench"></i>Aucun mécanicien vérifié disponible pour le moment.</div>`;
+function mechanicDistanceLabel(mechanic) {
+    if (mechanic.distanceKm !== null && mechanic.distanceKm !== undefined) {
+        return ' · ~' + mechanic.distanceKm + ' km'
+            + (mechanic.etaMinutes !== null && mechanic.etaMinutes !== undefined ? ' (~' + mechanic.etaMinutes + ' min)' : '');
     }
+    if (hasCoordinates(mechanic) && APP.user && hasCoordinates(APP.user)) {
+        const meters = distanceMeters(APP.user.latitude, APP.user.longitude, mechanic.latitude, mechanic.longitude);
+        return ' · ~' + (Math.round(meters / 100) / 10) + ' km';
+    }
+    return '';
+}
+
+function mechanicItemsHtml() {
+    let mechanics = availableMechanics();
+    const query = (APP.mechanicSearch || '').trim().toLowerCase();
+    if (query) {
+        mechanics = mechanics.filter((m) =>
+            `${m.name} ${m.workshop || ''} ${m.neighborhood || ''}`.toLowerCase().includes(query));
+    }
+    mechanics = [...mechanics].sort((a, b) => {
+        const da = a.distanceKm !== null && a.distanceKm !== undefined ? Number(a.distanceKm) : Infinity;
+        const db = b.distanceKm !== null && b.distanceKm !== undefined ? Number(b.distanceKm) : Infinity;
+        if (da !== db) return da - db;
+        return Number(b.rating || 0) - Number(a.rating || 0);
+    });
+
+    if (!mechanics.length) {
+        return `<div class="empty-state"><i class="fas fa-wrench"></i>Aucun mécanicien vérifié disponible${query ? ' pour cette recherche' : ' pour le moment'}.</div>`;
+    }
+
     return mechanics.map((mechanic) => `
-        <div class="mechanic-item">
-            <div class="mechanic-main" onclick="openRequestModal('${esc(mechanic.id)}')" style="cursor:pointer;flex:1">
+        <div class="mechanic-item" style="flex-wrap:wrap">
+            <div class="mechanic-main" role="button" tabindex="0" aria-label="Choisir ${esc(mechanic.name)}" onclick="openRequestModal('${esc(mechanic.id)}')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openRequestModal('${esc(mechanic.id)}')}" style="cursor:pointer;flex:1">
                 <span class="avatar">${initials(mechanic.name)}</span>
                 <div>
                     <strong>${esc(mechanic.name)} ${mechanic.verified ? '<i class="fas fa-circle-check" style="color:#16a34a;font-size:.76rem" title="Vérifié"></i>' : ''}</strong>
                     <small>${esc(mechanic.workshop || 'Atelier')} · ${esc(mechanic.neighborhood || 'Yaoundé')}</small>
-                    <br><small><i class="fas fa-star" style="color:#f59e0b"></i> ${Number(mechanic.rating || 5).toFixed(1)}${hasCoordinates(mechanic) ? ' · <span style="color:#16a34a"><i class="fas fa-location-dot"></i> GPS</span>' : ''}</small>
+                    <br><small><i class="fas fa-star" style="color:#f59e0b"></i> ${Number(mechanic.rating || 5).toFixed(1)} (${Number(mechanic.reviewCount || 0)} avis)${hasCoordinates(mechanic) ? ' · <span style="color:#16a34a"><i class="fas fa-location-dot"></i> GPS</span>' : ''}${mechanicDistanceLabel(mechanic)}</small>
                 </div>
             </div>
             <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end">
                 <div class="mechanic-price">${formatCFA(mechanic.basePrice || 5000)}</div>
-                ${(!APP.demo && !APP.guest) ? `<button class="btn-ghost" style="width:auto;min-height:34px;margin:0;padding:0 10px;font-size:.74rem" onclick="event.stopPropagation(); startCall('${esc(mechanic.id)}', '${esc(mechanic.name)}', '${esc(mechanic.phone || '')}')" title="Appel audio (app)"><i class="fas fa-phone"></i></button>` : ''}
-                ${mechanic.phone ? `<a class="btn-ghost" style="width:auto;min-height:34px;margin:0;padding:0 10px;font-size:.74rem;text-decoration:none" href="tel:${esc(mechanic.phone)}" onclick="event.stopPropagation()" title="Appeler téléphone"><i class="fas fa-phone-volume"></i></a>` : ''}
-                <button class="btn-ghost" style="width:auto;min-height:34px;margin:0;padding:0 10px;font-size:.74rem" onclick="event.stopPropagation(); startChatWith('${esc(mechanic.id)}')" title="Message"><i class="fas fa-message"></i></button>
+                ${(!APP.demo && !APP.guest) ? `<button class="btn-ghost" style="width:auto;min-height:34px;margin:0;padding:0 10px;font-size:.74rem" onclick="event.stopPropagation(); startCall('${esc(mechanic.id)}', '${esc(mechanic.name)}', '${esc(mechanic.phone || '')}')" title="Appel audio (app)" aria-label="Appeler ${esc(mechanic.name)} via l'application"><i class="fas fa-phone"></i></button>` : ''}
+                ${mechanic.phone ? `<a class="btn-ghost" style="width:auto;min-height:34px;margin:0;padding:0 10px;font-size:.74rem;text-decoration:none" href="tel:${esc(mechanic.phone)}" onclick="event.stopPropagation()" title="Appeler téléphone" aria-label="Appeler ${esc(mechanic.name)} par téléphone"><i class="fas fa-phone-volume"></i></a>` : ''}
+                <button class="btn-ghost" style="width:auto;min-height:34px;margin:0;padding:0 10px;font-size:.74rem" onclick="event.stopPropagation(); startChatWith('${esc(mechanic.id)}')" title="Message" aria-label="Message à ${esc(mechanic.name)}"><i class="fas fa-message"></i></button>
+                <button class="btn-ghost" style="width:auto;min-height:34px;margin:0;padding:0 10px;font-size:.74rem" onclick="event.stopPropagation(); toggleMechanicProfile('${esc(mechanic.id)}')" aria-expanded="false" id="mech-profile-btn-${esc(mechanic.id)}"><i class="fas fa-id-card"></i> Profil</button>
+            </div>
+            <div id="mech-profile-${esc(mechanic.id)}" class="mechanic-profile" hidden style="flex:1 1 100%">
+                <small>
+                    Atelier : ${esc(mechanic.workshop || '—')} · Zone : ${esc(mechanic.neighborhood || '—')}<br>
+                    Interventions réalisées : ${Number(mechanic.totalJobs || 0)} · Tarif de base : ${formatCFA(mechanic.basePrice || 5000)}<br>
+                    Disponibilité : ${mechanic.isAvailable ? 'Disponible' : 'Indisponible'}${mechanicDistanceLabel(mechanic)}
+                </small>
+                <div style="margin-top:8px">
+                    <button class="btn-ghost" style="width:auto;min-height:32px;margin:0;padding:0 12px;font-size:.72rem" onclick="toggleMechanicReviews('${esc(mechanic.id)}')"><i class="fas fa-star"></i> Voir ses avis</button>
+                </div>
+                <div id="mech-reviews-${esc(mechanic.id)}" hidden style="margin-top:8px"></div>
             </div>
         </div>
     `).join('');
+}
+
+function mechanicsListHtml() {
+    return `
+        <label class="field" style="margin-bottom:10px">
+            <span>Rechercher un mécanicien (nom, atelier, quartier)</span>
+            <input id="mechanicSearch" type="search" value="${esc(APP.mechanicSearch || '')}" oninput="APP.mechanicSearch=this.value;refreshMechanicsList()" placeholder="Ex. Bastos, Garage Central…">
+        </label>
+        <div id="mechanicsList">${mechanicItemsHtml()}</div>
+    `;
+}
+
+function refreshMechanicsList() {
+    const list = document.getElementById('mechanicsList');
+    if (list) list.innerHTML = mechanicItemsHtml();
+}
+
+function toggleMechanicProfile(id) {
+    const panel = document.querySelector(`[id="mech-profile-${id}"]`);
+    const btn = document.querySelector(`[id="mech-profile-btn-${id}"]`);
+    if (!panel) return;
+    panel.hidden = !panel.hidden;
+    if (btn) btn.setAttribute('aria-expanded', String(!panel.hidden));
+}
+
+async function toggleMechanicReviews(id) {
+    const box = document.querySelector(`[id="mech-reviews-${id}"]`);
+    if (!box) return;
+    if (!box.hidden) { box.hidden = true; return; }
+    box.hidden = false;
+    box.innerHTML = '<small>Chargement des avis…</small>';
+    try {
+        let reviews = [];
+        if (APP.demo || APP.guest) {
+            reviews = APP.reviews.filter((r) => r.mechanicId === id);
+        } else {
+            const data = await api('/reviews?mechanicId=' + encodeURIComponent(id) + '&limit=10');
+            reviews = data.reviews || [];
+        }
+        box.innerHTML = reviews.length
+            ? reviews.map(reviewItemHtml).join('')
+            : '<small>Aucun avis publié pour ce mécanicien.</small>';
+    } catch (_) {
+        box.innerHTML = '<small>Avis indisponibles pour le moment.</small>';
+    }
+}
+
+function statusTimelineHtml(status) {
+    if (status === 'cancelled') {
+        return '<div class="status-timeline"><span class="tl-step cancelled">Annulée</span></div>';
+    }
+    const steps = [
+        ['pending', 'Demandée'],
+        ['accepted', 'Acceptée'],
+        ['en_route', 'En route'],
+        ['completed', 'Terminée']
+    ];
+    const currentIndex = steps.findIndex(([key]) => key === status);
+    return '<div class="status-timeline">' + steps.map(([key, label], index) => {
+        const cls = index < currentIndex ? 'done' : (index === currentIndex ? 'current' : '');
+        return `<span class="tl-step ${cls}">${label}</span>`;
+    }).join('') + '</div>';
 }
 
 function interventionItemHtml(item, role) {
@@ -181,7 +281,7 @@ function interventionItemHtml(item, role) {
     } else if (role === 'mechanic' && isMine && item.status === 'accepted') {
         actions = `${contactActions}<button class="btn-primary" style="width:auto;min-height:34px;margin:0;padding:0 12px;font-size:.74rem" onclick="updateInterventionStatus('${esc(item.id)}', 'en_route')">En route</button>`;
     } else if (role === 'mechanic' && isMine && item.status === 'en_route') {
-        actions = `${contactActions}<button class="btn-success" style="width:auto;min-height:34px;margin:0;padding:0 12px;font-size:.74rem" onclick="updateInterventionStatus('${esc(item.id)}', 'completed')">Terminer</button>`;
+        actions = `${contactActions}<button class="btn-success" style="width:auto;min-height:34px;margin:0;padding:0 12px;font-size:.74rem" onclick="openCompleteModal('${esc(item.id)}', ${Number(item.estimatedPrice || 0)})">Terminer</button>`;
     } else if (role === 'driver' && item.status === 'completed') {
         actions = `${contactActions}<button class="btn-primary" style="width:auto;min-height:34px;margin:0;padding:0 12px;font-size:.74rem" onclick="openReviewModal('${esc(item.id)}', '${esc(item.mechanicId || '')}')">Noter</button>`;
     } else {
@@ -198,10 +298,12 @@ function interventionItemHtml(item, role) {
                 <strong style="font-size:.86rem">${esc(serviceLabel(item.panneType))}</strong>
                 <div><small>${esc(item.address || item.description || 'Sans adresse')}</small></div>
                 <div><small>${personLabel} · ${formatDate(item.createdAt)}</small></div>
+                ${statusTimelineHtml(item.status)}
             </div>
             <div style="display:flex;flex-direction:column;align-items:flex-end;gap:6px;flex:0 0 auto;">
                 <span class="verification-badge ${statusBadge(item.status)}">${esc(statusLabel(item.status))}</span>
-                <strong style="font-size:.82rem;color:var(--primary-strong)">${formatCFA(item.estimatedPrice)}</strong>
+                <strong style="font-size:.82rem;color:var(--primary-strong)">${formatCFA(item.finalPrice !== null && item.finalPrice !== undefined ? item.finalPrice : item.estimatedPrice)}</strong>
+                ${item.finalPrice !== null && item.finalPrice !== undefined ? `<div><small>estimé ${formatCFA(item.estimatedPrice)}</small></div>` : ''}
                 <div style="display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end">${actions}</div>
             </div>
         </div>
@@ -224,6 +326,7 @@ async function renderDashboard() {
     stopTrackingMap();
     closeModal();
     showWidget(true);
+    updateBanners();
     connectSignaling();
     registerPushNotifications().catch(()=>{});
 
@@ -253,6 +356,7 @@ async function renderDriverDashboard() {
                     <h1>Bonjour ${esc((APP.user.name || 'Invité').split(' ')[0])}, besoin d'aide ?</h1>
                     <p>Sélectionnez votre panne : nous vous mettons en relation avec le mécanicien le plus proche.</p>
                 </div>
+                <button class="sos-fab" onclick="sendSOS()" aria-label="SOS : demander de l'aide immédiatement">SOS</button>
                 <div class="hero-actions">
                     <button onclick="callUrgent()"><i class="fas fa-bolt"></i> Assistance rapide</button>
                     <button class="btn-ghost" onclick="showTrackingMap()"><i class="fas fa-location-dot"></i> Suivi GPS</button>
@@ -627,9 +731,9 @@ function showModal(title, bodyHtml, footerHtml) {
     overlay.id = 'appModal';
     overlay.style.cssText = 'position:fixed;inset:0;z-index:200;display:flex;align-items:center;justify-content:center;padding:18px;background:rgba(11,18,32,.58);backdrop-filter:blur(4px);';
     overlay.innerHTML = `
-        <div class="card" style="max-width:560px;width:100%;margin:0;max-height:90vh;overflow:auto;">
+        <div class="card" role="dialog" aria-modal="true" aria-labelledby="modalTitle" style="max-width:560px;width:100%;margin:0;max-height:90vh;overflow:auto;">
             <div class="card-head">
-                <h3>${esc(title)}</h3>
+                <h3 id="modalTitle">${esc(title)}</h3>
                 <button class="icon-btn" onclick="closeModal()" aria-label="Fermer"><i class="fas fa-xmark"></i></button>
             </div>
             <div>${bodyHtml}</div>
@@ -639,7 +743,10 @@ function showModal(title, bodyHtml, footerHtml) {
     overlay.addEventListener('click', (event) => {
         if (event.target === overlay) closeModal();
     });
+    APP._modalReturnFocus = document.activeElement;
     document.body.appendChild(overlay);
+    const focusTarget = overlay.querySelector('input,textarea,select') || overlay.querySelector('button:not([onclick*="closeModal"])') || overlay.querySelector('button');
+    if (focusTarget) focusTarget.focus();
 }
 
 function cleanupRequestMap() {
@@ -657,6 +764,10 @@ function closeModal() {
     cleanupRequestMap();
     const modal = document.getElementById('appModal');
     if (modal) modal.remove();
+    if (APP._modalReturnFocus && document.contains(APP._modalReturnFocus)) {
+        APP._modalReturnFocus.focus();
+    }
+    APP._modalReturnFocus = null;
 }
 
 function updateRequestGpsHint(text) {
@@ -799,6 +910,10 @@ function openRequestModal(mechanicId) {
             <textarea id="reqDescription" placeholder="Décrivez brièvement le problème…"></textarea>
         </label>
         <label class="field">
+            <span>Photo de la panne (optionnel)</span>
+            <input id="reqPhoto" type="file" accept="image/*" capture="environment">
+        </label>
+        <label class="field">
             <span>Moyen de paiement</span>
             <select id="reqPayment">
                 ${methods.map((method) => `<option value="${method[0]}" ${APP.selectedPayment === method[0] ? 'selected' : ''}>${method[1]}</option>`).join('')}
@@ -811,6 +926,50 @@ function openRequestModal(mechanicId) {
         </button>
     `);
     initRequestMap();
+}
+
+// Compresse une image choisie (max 900 px, JPEG) pour l'envoyer en dataUrl.
+function compressImageFile(file) {
+    return new Promise((resolve, reject) => {
+        if (!file || !(file.type || '').startsWith('image/')) return reject(new Error('Image invalide.'));
+        const url = URL.createObjectURL(file);
+        const img = new Image();
+        img.onload = () => {
+            try {
+                const max = 900;
+                const scale = Math.min(1, max / Math.max(img.width, img.height));
+                const canvas = document.createElement('canvas');
+                canvas.width = Math.max(1, Math.round(img.width * scale));
+                canvas.height = Math.max(1, Math.round(img.height * scale));
+                canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+                URL.revokeObjectURL(url);
+                resolve(canvas.toDataURL('image/jpeg', 0.72));
+            } catch (e) {
+                URL.revokeObjectURL(url);
+                reject(e);
+            }
+        };
+        img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('Image illisible.')); };
+        img.src = url;
+    });
+}
+
+function storeDemoMedia(interventionId, kind, dataUrl) {
+    const all = readJson('demo_media', {});
+    all[interventionId] = [...(all[interventionId] || []), { kind: kind, dataUrl: dataUrl, createdAt: new Date().toISOString() }];
+    persistDemo('demo_media', all);
+}
+
+async function uploadInterventionPhoto(interventionId, kind, dataUrl) {
+    if (!dataUrl || !interventionId) return;
+    if (APP.demo || APP.guest) {
+        storeDemoMedia(interventionId, kind, dataUrl);
+        return;
+    }
+    await api('/interventions/' + encodeURIComponent(interventionId) + '/media', {
+        method: 'POST',
+        body: { kind: kind, dataUrl: dataUrl }
+    });
 }
 
 async function submitIntervention(mechanicId) {
@@ -861,10 +1020,19 @@ async function submitIntervention(mechanicId) {
     };
     if (mechanic && !APP.demo) payload.mechanicId = mechanic.id;
 
+    const photoInput = document.getElementById('reqPhoto');
+    let photoDataUrl = null;
+    if (photoInput && photoInput.files && photoInput.files[0]) {
+        try { photoDataUrl = await compressImageFile(photoInput.files[0]); } catch (_) { photoDataUrl = null; }
+    }
+    let createdId = null;
+
     try {
         if (APP.demo || APP.guest) {
+            const demoId = 'demo-int-' + Date.now();
+            createdId = demoId;
             APP.interventions.unshift({
-                id: 'demo-int-' + Date.now(),
+                id: demoId,
                 driverId: APP.user.id,
                 driverName: APP.user.name,
                 mechanicId: mechanic ? mechanic.id : null,
@@ -884,7 +1052,15 @@ async function submitIntervention(mechanicId) {
             refreshDemoStats();
         } else {
             const data = await api('/interventions', { method: 'POST', body: payload });
+            createdId = data.intervention ? data.intervention.id : null;
             APP.interventions.unshift(data.intervention);
+        }
+        if (photoDataUrl && createdId) {
+            try {
+                await uploadInterventionPhoto(createdId, 'before', photoDataUrl);
+            } catch (_) {
+                showToast('Demande créée, mais la photo n\'a pas pu être envoyée.', true);
+            }
         }
         closeModal();
         addNotification('Intervention', 'Votre demande a bien été envoyée.');
@@ -946,14 +1122,53 @@ async function acceptIntervention(id) {
     }
 }
 
-async function updateInterventionStatus(id, status) {
+function openCompleteModal(id, estimatedPrice) {
+    showModal('Terminer l\'intervention', `
+        <label class="field">
+            <span>Prix final confirmé (FCFA) — modifiable, estimation : ${formatCFA(estimatedPrice || 0)}</span>
+            <input id="completePrice" type="number" min="0" step="1" value="${Number(estimatedPrice || 0)}">
+        </label>
+        <label class="field">
+            <span>Photo après réparation (optionnel)</span>
+            <input id="completePhoto" type="file" accept="image/*" capture="environment">
+        </label>
+    `, `
+        <button class="btn-ghost" style="flex:1;margin:0" onclick="closeModal()">Annuler</button>
+        <button class="btn-success" style="flex:1;margin:0" onclick="submitCompleteIntervention('${esc(id)}')"><i class="fas fa-check"></i> Confirmer la fin</button>
+    `);
+}
+
+async function submitCompleteIntervention(id) {
+    const priceInput = document.getElementById('completePrice');
+    const price = priceInput ? Number(priceInput.value) : NaN;
+    if (priceInput && (priceInput.value === '' || !Number.isFinite(price) || price < 0)) {
+        showToast('Indiquez le prix final (0 si gratuit).', true);
+        return;
+    }
+
+    const photoInput = document.getElementById('completePhoto');
+    if (photoInput && photoInput.files && photoInput.files[0]) {
+        try {
+            const dataUrl = await compressImageFile(photoInput.files[0]);
+            await uploadInterventionPhoto(id, 'after', dataUrl);
+        } catch (_) {
+            showToast('Photo de fin non envoyée (suite de la clôture).', true);
+        }
+    }
+
+    closeModal();
+    await updateInterventionStatus(id, 'completed', Math.round(price));
+}
+
+async function updateInterventionStatus(id, status, finalPrice) {
     try {
         if (APP.demo || APP.guest) {
             const item = APP.interventions.find((intervention) => intervention.id === id);
             if (item) item.status = status;
             if (status === 'completed' && item) {
+                if (finalPrice !== undefined && finalPrice !== null) item.finalPrice = Number(finalPrice);
                 APP.user.totalJobs = Number(APP.user.totalJobs || 0) + 1;
-                APP.user.totalMoney = Number(APP.user.totalMoney || 0) + Number(item.estimatedPrice || 0);
+                APP.user.totalMoney = Number(APP.user.totalMoney || 0) + Number(item.finalPrice ?? item.estimatedPrice ?? 0);
                 saveUser();
             }
             persistDemo('demo_interventions', APP.interventions);
@@ -961,7 +1176,7 @@ async function updateInterventionStatus(id, status) {
         } else {
             const data = await api('/interventions/' + encodeURIComponent(id) + '/status', {
                 method: 'PATCH',
-                body: { status: status }
+                body: { status: status, ...(finalPrice !== undefined && finalPrice !== null ? { finalPrice: Math.round(Number(finalPrice)) } : {}) }
             });
             const index = APP.interventions.findIndex((intervention) => intervention.id === id);
             if (index >= 0) APP.interventions[index] = data.intervention;
@@ -981,9 +1196,7 @@ async function updateInterventionStatus(id, status) {
 }
 
 function callUrgent() {
-    APP.selectedService = 'sos';
-    APP.selectedPrice = SERVICES.sos.price;
-    openRequestModal();
+    return sendSOS();
 }
 
 function callMechanic(mechanicId) {
@@ -1008,8 +1221,36 @@ function acceptRequest(id) {
     else showToast('Aucune intervention sélectionnée.', true);
 }
 
-function sendSOS() {
-    callUrgent();
+async function sendSOS() {
+    if (!APP.user) return renderAuth();
+    APP.selectedService = 'sos';
+    APP.selectedPrice = SERVICES.sos.price;
+    showToast('SOS — localisation en cours…');
+
+    let mechanicId = '';
+    try {
+        const position = await getBrowserPosition({ timeout: 8000, maximumAge: 0 });
+        APP.requestPosition = {
+            latitude: position.latitude,
+            longitude: position.longitude,
+            accuracy: position.accuracy || 0
+        };
+        let best = null;
+        let bestDistance = Infinity;
+        availableMechanics().forEach((mechanic) => {
+            if (!hasCoordinates(mechanic)) return;
+            const d = distanceMeters(position.latitude, position.longitude, mechanic.latitude, mechanic.longitude);
+            if (d < bestDistance) { bestDistance = d; best = mechanic; }
+        });
+        if (best) {
+            mechanicId = best.id;
+            showToast('Mécanicien le plus proche : ' + best.name + ' (~' + (Math.round(bestDistance / 100) / 10) + ' km)');
+        }
+    } catch (_) {
+        showToast('GPS indisponible : placez l\'épingle sur la carte.', true);
+    }
+
+    openRequestModal(mechanicId || undefined);
 }
 
 // ---------------------------------------------------------------------------
@@ -1323,11 +1564,12 @@ function chatContacts() {
 
 function messageBubbleHtml(message) {
     const mine = message.senderId === APP.user.id;
+    const ticks = mine ? (message.readAt ? ' ✓✓' : ' ✓') : '';
     return `
         <div class="chat-message ${mine ? 'sent' : ''}">
             <div class="message-bubble ${mine ? '' : 'received'}">
                 ${esc(message.body)}
-                <br><small style="font-size:.64rem;opacity:.7">${formatDate(message.createdAt)}</small>
+                <br><small style="font-size:.64rem;opacity:.7">${formatDate(message.createdAt)} · ${formatTime(message.createdAt)}${ticks}</small>
             </div>
         </div>
     `;

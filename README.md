@@ -141,7 +141,8 @@ node scripts/check.js
 
 ## Déploiement
 
-- **Render** : `render.yaml` (build `npm install`, start `npm start`).
-- **Vercel** : `vercel.json` + `api/index.js`.
+- **Render (production temps réel)** : `render.yaml` (build `npm ci`, start `npm start` — qui lance d'abord `prestart` = migrations). Le WebSocket, la présence et les appels exigent ce processus long-lived : c'est la seule cible complète.
+- **Vercel** : `vercel.json` + `api/index.js` — API serverless **sans WebSocket** (pas de présence ni d'appels temps réel), à réserver à un usage API-only.
+- **GitHub Pages** (branche `gh-pages`) : démo statique en mode démo (`localStorage`), aucune vraie donnée ni backend.
 
-> En production, définir un `JWT_SECRET` fort et configurer `DB_SSL=true` si votre hébergeur PostgreSQL l'exige.
+> En production, définir un `JWT_SECRET` fort et configurer `DB_SSL=true` si votre hébergeur PostgreSQL l'exige. Voir `EXPLOITATION.md` (runbook : déploiement, rollback, rotation des secrets, sauvegardes) et `CHECKLIST_DEPLOIEMENT.md`.

@@ -1,3 +1,4 @@
+const crypto = require('crypto');
 const bcrypt = require('bcryptjs');
 const env = require('../config/env');
 const asyncHandler = require('../utils/async-handler');
@@ -7,7 +8,7 @@ const {
     validateChangePassword, validateDeleteAccount,
 } = require('../utils/validate');
 const { mapUser, mapMechanic } = require('../utils/serializers');
-const { sendMechanicValidationEmail } = require('../utils/mailer');
+const { sendMechanicValidationEmail, sendVerificationEmail } = require('../utils/mailer');
 
 exports.me = (db) => asyncHandler(async (req, res) => {
     const result = await db.query(
@@ -20,16 +21,42 @@ exports.me = (db) => asyncHandler(async (req, res) => {
 });
 
 exports.listMechanics = (db) => asyncHandler(async (req, res) => {
+    // Route authentifiée (voir routes). Les coordonnées exactes et le
+    // téléphone ne sont PAS exposés ici (scraping) : on renvoie une
+    // distance/ETA approximatives si le chauffeur fournit sa position,
+    // et le contact précis passe par /users/:id/contact pour un
+    // mécanicien assigné uniquement.
     const onlyAvailable = req.query.available !== 'false';
+    const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 50, 1), 100);
+    const offset = Math.max(parseInt(req.query.offset, 10) || 0, 0);
+
+    const rawLat = Number(req.query.lat);
+    const rawLng = Number(req.query.lng);
+    const hasCoords = req.query.lat !== undefined && req.query.lng !== undefined
+        && Number.isFinite(rawLat) && Number.isFinite(rawLng)
+        && Math.abs(rawLat) <= 90 && Math.abs(rawLng) <= 180;
+
+    const params = [onlyAvailable];
+    let distanceExpr = 'NULL::float8 AS distance_km';
+    if (hasCoords) {
+        params.push(rawLat, rawLng);
+        distanceExpr = `(6371 * acos(LEAST(1, GREATEST(-1,
+            cos(radians($2)) * cos(radians(u.latitude)) * cos(radians(u.longitude) - radians($3))
+            + sin(radians($2)) * sin(radians(u.latitude)))))) AS distance_km`;
+    }
+    params.push(limit, offset);
+    const limitParam = hasCoords ? 4 : 2;
+    const offsetParam = hasCoords ? 5 : 3;
+
     const result = await db.query(
         `SELECT u.id,
                 u.name,
-                u.phone,
                 u.workshop_name,
                 u.base_price,
                 u.neighborhood,
                 u.is_available,
                 u.verified,
+                u.total_jobs,
                 u.latitude,
                 u.longitude,
                 u.last_location_at,
@@ -38,22 +65,41 @@ exports.listMechanics = (db) => asyncHandler(async (req, res) => {
                     (SELECT ROUND(AVG(r.rating)::numeric, 1) FROM reviews r WHERE r.mechanic_id = u.id),
                     u.rating
                 ) AS rating,
-                (SELECT COUNT(*) FROM reviews r WHERE r.mechanic_id = u.id) AS review_count
+                (SELECT COUNT(*) FROM reviews r WHERE r.mechanic_id = u.id) AS review_count,
+                ${distanceExpr}
            FROM users u
           WHERE u.role = 'mechanic'
             AND u.verified = TRUE
             AND ($1::boolean = FALSE OR u.is_available = TRUE)
-          ORDER BY rating DESC, u.name ASC`,
-        [onlyAvailable]
+          ORDER BY ${hasCoords ? 'distance_km ASC NULLS LAST, rating DESC, u.name ASC' : 'rating DESC, u.name ASC'}
+          LIMIT $${limitParam} OFFSET $${offsetParam}`,
+        params
     );
 
-    res.json({ success: true, mechanics: result.rows.map(mapMechanic) });
+    const mechanics = result.rows.map((row) => {
+        const mechanic = mapMechanic(row);
+        delete mechanic.phone;
+        delete mechanic.latitude;
+        delete mechanic.longitude;
+        if (row.distance_km !== null && row.distance_km !== undefined) {
+            const distanceKm = Math.round(Number(row.distance_km) * 10) / 10;
+            mechanic.distanceKm = distanceKm;
+            mechanic.etaMinutes = Math.round((distanceKm / 35) * 60);
+        }
+        return mechanic;
+    });
+
+    res.json({
+        success: true,
+        mechanics,
+        pagination: { limit, offset, count: mechanics.length },
+    });
 });
 
 exports.getContact = (db) => asyncHandler(async (req, res) => {
     if (!isUuid(req.params.id)) throw new HttpError(400, 'Identifiant invalide.');
     const result = await db.query(
-        `SELECT id, name, phone, role, workshop_name, neighborhood, is_available, verified, last_seen_at
+        `SELECT id, name, phone, role, workshop_name, neighborhood, is_available, verified, last_seen_at, latitude, longitude
            FROM users WHERE id = $1`,
         [req.params.id]
     );
@@ -72,6 +118,8 @@ exports.getContact = (db) => asyncHandler(async (req, res) => {
             isAvailable: row.is_available !== false,
             verified: row.verified === true,
             lastSeenAt: row.last_seen_at || null,
+            latitude: row.latitude === null || row.latitude === undefined ? null : Number(row.latitude),
+            longitude: row.longitude === null || row.longitude === undefined ? null : Number(row.longitude),
         },
     });
 });
@@ -144,6 +192,10 @@ exports.listUsers = (db) => asyncHandler(async (req, res) => {
 exports.updateMe = (db) => asyncHandler(async (req, res) => {
     const data = validateProfileUpdate(req.body);
 
+    const currentResult = await db.query('SELECT email FROM users WHERE id = $1 LIMIT 1', [req.user.id]);
+    const currentEmail = currentResult.rows[0] ? currentResult.rows[0].email : null;
+    const emailChanged = data.email !== undefined && !!currentEmail && data.email !== currentEmail;
+
     const updates = [];
     const values = [];
     let vcount = 0;
@@ -156,6 +208,8 @@ exports.updateMe = (db) => asyncHandler(async (req, res) => {
 
     if (data.name !== undefined) push('name', data.name);
     if (data.email !== undefined) push('email', data.email);
+    // Nouvelle adresse = à re-vérifier avant tout usage sensible.
+    if (emailChanged) push('email_verified', false);
     if (data.workshopName !== undefined) push('workshop_name', data.workshopName);
     if (data.neighborhood !== undefined) push('neighborhood', data.neighborhood);
     if (data.cniNumber !== undefined) push('cni_number', data.cniNumber);
@@ -190,6 +244,19 @@ exports.updateMe = (db) => asyncHandler(async (req, res) => {
     }
 
     if (!result.rows[0]) throw new HttpError(404, 'Utilisateur introuvable.');
+
+    if (emailChanged) {
+        const vToken = crypto.randomBytes(32).toString('hex');
+        const vHash = crypto.createHash('sha256').update(vToken).digest('hex');
+        const vExp = new Date(Date.now() + 24 * 60 * 60 * 1000);
+        await db.query(
+            'UPDATE users SET email_verification_token_hash = $1, email_verification_expires_at = $2 WHERE id = $3',
+            [vHash, vExp, req.user.id]
+        );
+        sendVerificationEmail(data.email, result.rows[0].name, vToken)
+            .catch((e) => console.error('[users.updateMe] Erreur envoi mail vérification:', e.message));
+    }
+
     res.json({ success: true, user: mapUser(result.rows[0]) });
 });
 
@@ -248,13 +315,10 @@ exports.setVerification = (db) => asyncHandler(async (req, res) => {
 
     if (!result.rows[0]) throw new HttpError(404, 'Mécanicien introuvable.');
 
-    // Email au mécanicien uniquement si le statut a réellement changé (best-effort).
+    // Email au mécanicien uniquement si le statut a réellement changé (best-effort, non bloquant).
     if (before.verified !== req.body.verified && before.email) {
-        try {
-            await sendMechanicValidationEmail(before.email, before.name, req.body.verified);
-        } catch (error) {
-            console.error('[users.setVerification] Erreur envoi mail validation:', error.message);
-        }
+        sendMechanicValidationEmail(before.email, before.name, req.body.verified)
+            .catch((error) => console.error('[users.setVerification] Erreur envoi mail validation:', error.message));
     }
 
     res.json({ success: true, user: mapUser(result.rows[0]) });
@@ -280,12 +344,17 @@ exports.changePassword = (db) => asyncHandler(async (req, res) => {
             SET password = $1,
                 reset_token_hash = NULL,
                 reset_token_expires_at = NULL,
+                token_version = COALESCE(token_version, 0) + 1,
                 updated_at = NOW()
           WHERE id = $2`,
         [passwordHash, user.id]
     );
+    await db.query(
+        'UPDATE refresh_tokens SET revoked_at = NOW() WHERE user_id = $1 AND revoked_at IS NULL',
+        [user.id]
+    );
 
-    res.json({ success: true, message: 'Mot de passe modifié. Utilisez-le lors de votre prochaine connexion.' });
+    res.json({ success: true, message: 'Mot de passe modifié. Reconnectez-vous sur tous vos appareils.' });
 });
 
 exports.deleteMe = (db) => asyncHandler(async (req, res) => {
@@ -317,7 +386,7 @@ exports.stats = (db) => asyncHandler(async (req, res) => {
             (SELECT COUNT(*)::int FROM users) AS users,
             (SELECT COUNT(*)::int FROM interventions) AS interventions,
             (SELECT COUNT(*)::int FROM interventions WHERE status = 'completed') AS completed,
-            (SELECT COALESCE(SUM(estimated_price), 0)::int FROM interventions WHERE status = 'completed') AS revenue
+            (SELECT COALESCE(SUM(COALESCE(final_price, estimated_price)), 0)::int FROM interventions WHERE status = 'completed') AS revenue
     `);
 
     const row = result.rows[0] || {};

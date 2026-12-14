@@ -1,4 +1,5 @@
 const env = require('../config/env');
+const { log } = require('../utils/logger');
 
 function notFound(req, res) {
     res.status(404).json({ success: false, message: 'Ressource introuvable.' });
@@ -21,12 +22,17 @@ function errorHandler(error, req, res, next) {
         message = 'Identifiant invalide.';
     }
 
-    if (status >= 500) {
-        console.error(req.method, req.originalUrl, '-', error);
-        if (env.isProduction) message = 'Erreur serveur.';
-    }
-
     const payload = { success: false, message };
+    if (status >= 500) {
+        log('error', 'erreur serveur', {
+            requestId: req.id || null,
+            method: req.method,
+            url: req.originalUrl,
+            error: error.message,
+        });
+        if (env.isProduction) payload.message = 'Erreur serveur.';
+        if (req.id) payload.requestId = req.id;
+    }
     if (error.details) payload.details = error.details;
     res.status(status).json(payload);
 }

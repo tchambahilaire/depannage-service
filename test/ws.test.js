@@ -11,8 +11,9 @@ const { attachSignaling } = require('../src/realtime/signaling');
 
 function makeDb() {
   return {
-    async query(sql) {
+    async query(sql, params = []) {
       if (/^\s*SELECT 1/.test(sql)) return { rows: [{ ok: 1 }] };
+      if (/SELECT token_version FROM users/.test(sql)) return { rows: [{ token_version: 0 }] };
       if (/UPDATE users SET last_seen_at/.test(sql)) return { rows: [] };
       if (/INSERT INTO calls/.test(sql)) return { rows: [{ id: 'call-1' }] };
       if (/UPDATE calls/.test(sql)) return { rows: [] };

@@ -13,20 +13,20 @@
     --line: #e4e9f2;
     --line-strong: #d5dce8;
 
-    --primary: #f97316;
-    --primary-strong: #ea580c;
+    --primary: #c2410c;
+    --primary-strong: #9a3412;
     --primary-soft: #fff2e7;
     --primary-ring: rgba(249, 115, 22, 0.22);
 
     --navy: #0b1220;
     --navy-2: #121d33;
-    --success: #12b76a;
+    --success: #047857;
     --success-soft: #e8f8f0;
-    --danger: #ef4444;
+    --danger: #b91c1c;
     --danger-soft: #fdecec;
-    --warning: #f59e0b;
+    --warning: #b45309;
     --warning-soft: #fef5e7;
-    --info: #3b82f6;
+    --info: #1d4ed8;
     --info-soft: #eaf2ff;
 
     --radius-sm: 10px;
@@ -54,14 +54,12 @@ html {
 body {
     font-family: var(--font);
     color: var(--ink);
-    background-color: var(--bg);
+    background-color: #1a1f2e;
     background-image:
-        linear-gradient(180deg, rgba(244, 246, 251, 0.5), rgba(244, 246, 251, 0.82)),
-        url("../images/background.jpg"),
-        radial-gradient(circle at 8% -5%, rgba(249, 115, 22, 0.1), transparent 32rem),
-        radial-gradient(circle at 100% 0%, rgba(59, 130, 246, 0.08), transparent 30rem);
-    background-size: cover, cover, auto, auto;
-    background-position: center, center, center, center;
+        linear-gradient(180deg, rgba(11, 18, 32, 0.32), rgba(11, 18, 32, 0.48)),
+        url("../images/background.webp");
+    background-size: cover, cover;
+    background-position: center;
     background-repeat: no-repeat;
     background-attachment: fixed;
     min-height: 100vh;
@@ -88,11 +86,9 @@ body.dark-mode {
     --info-soft: rgba(59, 130, 246, 0.14);
 
     background-image:
-        linear-gradient(180deg, rgba(7, 11, 20, 0.84), rgba(7, 11, 20, 0.94)),
-        url("../images/background.jpg"),
-        radial-gradient(circle at 8% -5%, rgba(249, 115, 22, 0.16), transparent 34rem),
-        radial-gradient(circle at 100% 0%, rgba(59, 130, 246, 0.12), transparent 30rem);
-    background-size: cover, cover, auto, auto;
+        linear-gradient(180deg, rgba(7, 11, 20, 0.58), rgba(7, 11, 20, 0.72)),
+        url("../images/background.webp");
+    background-size: cover, cover;
 }
 
 .container {
@@ -431,6 +427,20 @@ button i {
     color: #fff;
     font-size: 18px;
     box-shadow: 0 10px 24px -10px rgba(249, 115, 22, 0.9);
+    overflow: hidden;
+}
+
+.brand-mark-logo {
+    background: transparent;
+    box-shadow: none;
+    border-radius: 12px;
+}
+
+.brand-mark-logo img {
+    width: 42px;
+    height: 42px;
+    display: block;
+    border-radius: 12px;
 }
 
 .brand-name {
@@ -1822,4 +1832,153 @@ body.dark-mode .live-pill {
         animation-duration: 0.001ms !important;
         transition-duration: 0.001ms !important;
     }
+}
+
+/* ---------- Bannières connexion / démo ---------- */
+
+.offline-banner {
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    z-index: 400;
+    background: #7f1d1d;
+    color: #fff;
+    text-align: center;
+    padding: 8px 12px;
+    font-size: .82rem;
+    font-weight: 600;
+}
+
+.demo-banner {
+    position: fixed;
+    left: 12px;
+    right: 12px;
+    bottom: 84px;
+    z-index: 390;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+    background: var(--navy);
+    color: #fff;
+    border-radius: var(--radius);
+    padding: 10px 14px;
+    font-size: .8rem;
+    box-shadow: var(--shadow-lg);
+}
+
+.demo-banner .demo-reset-btn {
+    width: auto;
+    min-height: 32px;
+    background: rgba(255, 255, 255, .12);
+    color: #fff;
+    border: 1px solid rgba(255, 255, 255, .35);
+}
+
+/* ---------- SOS fixe (zone pouce) ---------- */
+
+.sos-fab {
+    position: fixed;
+    right: 18px;
+    bottom: 96px;
+    z-index: 380;
+    width: 64px;
+    height: 64px;
+    border-radius: 50%;
+    background: var(--danger);
+    color: #fff;
+    font-weight: 800;
+    font-size: 1rem;
+    letter-spacing: .04em;
+    border: 3px solid #fff;
+    box-shadow: 0 12px 28px rgba(0, 0, 0, .35);
+    cursor: pointer;
+}
+
+.sos-fab:active {
+    transform: scale(.96);
+}
+
+@media (min-width: 900px) {
+    .sos-fab {
+        bottom: 24px;
+        right: 24px;
+    }
+}
+
+/* ---------- Timeline de statuts d'intervention ---------- */
+
+.status-timeline {
+    display: flex;
+    gap: 4px;
+    flex-wrap: wrap;
+    margin-top: 4px;
+}
+
+.tl-step {
+    font-size: .62rem;
+    padding: 2px 7px;
+    border-radius: 999px;
+    background: var(--surface-3);
+    color: var(--muted);
+}
+
+.tl-step.done {
+    background: var(--success-soft);
+    color: #065f46;
+}
+
+.tl-step.current {
+    background: var(--primary);
+    color: #fff;
+    font-weight: 700;
+}
+
+.tl-step.cancelled {
+    background: var(--danger-soft);
+    color: var(--danger);
+}
+
+/* ---------- Photos d'intervention dans le chat ---------- */
+
+.chat-media {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin-bottom: 12px;
+}
+
+.chat-media img {
+    width: 96px;
+    height: 96px;
+    object-fit: cover;
+    border-radius: 10px;
+    border: 1px solid var(--line);
+    display: block;
+}
+
+/* ---------- Fiche mécanicien dépliante ---------- */
+
+.mechanic-profile {
+    background: var(--surface-2);
+    border: 1px dashed var(--line-strong);
+    border-radius: var(--radius-sm);
+    padding: 10px 12px;
+    margin-top: 8px;
+}
+
+/* ---------- Focus clavier visible (cartes interactives) ---------- */
+
+.service-card:focus-visible,
+.mechanic-main:focus-visible,
+.payment-method:focus-visible,
+.star:focus-visible {
+    outline: 3px solid var(--primary);
+    outline-offset: 2px;
+}
+
+.rating-stars .star {
+    cursor: pointer;
 }

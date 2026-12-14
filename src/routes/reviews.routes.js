@@ -6,7 +6,7 @@ module.exports = (db) => {
     const router = express.Router();
 
     router.get('/', reviewsController.list(db));
-    router.post('/', authenticate, reviewsController.create(db));
+    router.post('/', authenticate(db), reviewsController.create(db));
 
     return router;
 };

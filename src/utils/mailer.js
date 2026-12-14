@@ -1,4 +1,5 @@
 const nodemailer = require('nodemailer');
+const { maskEmail } = require('./logger');
 
 function isMailConfigured() {
   return Boolean(process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS);
@@ -94,7 +95,7 @@ async function sendLoginConfirmationEmail(toEmail, userName, meta = {}) {
 
   try {
     await transporter.sendMail(mailOptions);
-    console.log(`[mailer] Email de confirmation de connexion envoyé à ${toEmail}`);
+    console.log(`[mailer] Email de confirmation de connexion envoyé à ${maskEmail(toEmail)}`);
     return { sent: true };
   } catch (err) {
     console.error('[mailer] Échec envoi email de confirmation:', err.message);
@@ -126,7 +127,7 @@ async function sendWelcomeEmail(toEmail, userName) {
 
   try {
     await transporter.sendMail({ from, to: toEmail, subject, text, html });
-    console.log(`[mailer] Email de bienvenue envoyé à ${toEmail}`);
+    console.log(`[mailer] Email de bienvenue envoyé à ${maskEmail(toEmail)}`);
     return { sent: true };
   } catch (err) {
     console.error('[mailer] Échec envoi email de bienvenue:', err.message);
@@ -158,7 +159,7 @@ async function sendVerificationEmail(toEmail, userName, verifyToken) {
   </div>`;
   try {
     await transporter.sendMail({ from, to: toEmail, subject, text, html });
-    console.log(`[mailer] Email de vérification envoyé à ${toEmail}`);
+    console.log(`[mailer] Email de vérification envoyé à ${maskEmail(toEmail)}`);
     return { sent: true };
   } catch (err) {
     console.error('[mailer] Échec envoi email de vérification:', err.message);
@@ -196,7 +197,7 @@ async function sendPasswordResetEmail(toEmail, userName, resetToken) {
 
   try {
     await transporter.sendMail({ from, to: toEmail, subject, text, html });
-    console.log(`[mailer] Email de réinitialisation envoyé à ${toEmail}`);
+    console.log(`[mailer] Email de réinitialisation envoyé à ${maskEmail(toEmail)}`);
     return { sent: true };
   } catch (err) {
     console.error('[mailer] Échec envoi email de réinitialisation:', err.message);
@@ -288,7 +289,7 @@ async function sendInterventionNotificationEmail(toEmail, userName, details = {}
 
   try {
     await transporter.sendMail({ from, to: toEmail, subject, text: textLines.join('\n'), html });
-    console.log(`[mailer] Email d’intervention (${details.event || 'created'}) envoyé à ${toEmail}`);
+    console.log(`[mailer] Email d’intervention (${details.event || 'created'}) envoyé à ${maskEmail(toEmail)}`);
     return { sent: true };
   } catch (err) {
     console.error('[mailer] Échec envoi email d’intervention:', err.message);
@@ -325,7 +326,7 @@ async function sendMechanicValidationEmail(toEmail, userName, validated) {
 
   try {
     await transporter.sendMail({ from, to: toEmail, subject, text, html });
-    console.log(`[mailer] Email de validation mécanicien (${validated ? 'validé' : 'retiré'}) envoyé à ${toEmail}`);
+    console.log(`[mailer] Email de validation mécanicien (${validated ? 'validé' : 'retiré'}) envoyé à ${maskEmail(toEmail)}`);
     return { sent: true };
   } catch (err) {
     console.error('[mailer] Échec envoi email de validation mécanicien:', err.message);

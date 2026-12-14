@@ -17,24 +17,44 @@ const CALL = {
     callStartedAt: null,
 };
 
-function wsUrl() {
+function wsUrl(ticket) {
     const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    return proto + '//' + window.location.host + '/ws?token=' + encodeURIComponent(APP.token || '');
+    const param = ticket
+        ? 'ticket=' + encodeURIComponent(ticket)
+        : 'token=' + encodeURIComponent(APP.token || '');
+    return proto + '//' + window.location.host + '/ws?' + param;
 }
 
-function connectSignaling() {
+function scheduleReconnect() {
+    if (!APP.token || APP.demo || APP.guest) return;
+    const delay = CALL.wsRetryDelay || 3000;
+    CALL.wsRetryDelay = Math.min(30000, delay * 2);
+    setTimeout(connectSignaling, delay);
+}
+
+async function connectSignaling() {
     if (!APP.token || APP.demo || APP.guest) return;
     if (CALL.ws && (CALL.ws.readyState === WebSocket.OPEN || CALL.ws.readyState === WebSocket.CONNECTING)) return;
 
+    // Ticket à usage unique (60 s) plutôt que le JWT dans l'URL ;
+    // repli sur le token historique si l'émission du ticket échoue.
+    let url = wsUrl();
     try {
-        CALL.ws = new WebSocket(wsUrl());
+        const ticketData = await api('/auth/ws-ticket', { method: 'POST' }, true);
+        if (ticketData && ticketData.ticket) url = wsUrl(ticketData.ticket);
+    } catch (_) { /* repli token */ }
+
+    try {
+        CALL.ws = new WebSocket(url);
     } catch (e) {
         console.warn('WS indisponible', e);
+        scheduleReconnect();
         return;
     }
 
     CALL.ws.onopen = () => {
         CALL.wsReady = true;
+        CALL.wsRetryDelay = 3000;
         console.log('[ws] connecté');
         // Ping régulier : le serveur met à jour users.last_seen_at (présence).
         if (CALL.pingTimer) clearInterval(CALL.pingTimer);
@@ -45,10 +65,7 @@ function connectSignaling() {
         CALL.wsReady = false;
         CALL.ws = null;
         if (CALL.pingTimer) { clearInterval(CALL.pingTimer); CALL.pingTimer = null; }
-        // reconnexion légère
-        if (APP.token && !APP.demo && !APP.guest) {
-            setTimeout(connectSignaling, 3000);
-        }
+        scheduleReconnect();
     };
 
     CALL.ws.onerror = () => { CALL.wsReady = false; };
@@ -419,18 +436,25 @@ function urlBase64ToUint8Array(base64String) {
     return outputArray;
 }
 
-async function registerPushNotifications() {
+async function registerPushNotifications(requestPermission) {
     if (!('serviceWorker' in navigator) || !('PushManager' in window)) return;
     if (!APP.token || APP.demo || APP.guest) return;
     try {
-        const reg = await navigator.serviceWorker.register('/sw.js');
+        const reg = await navigator.serviceWorker.register('sw.js');
         if (!APP.config.vapidPublicKey) return; // pas configuré
-        const permission = await Notification.requestPermission();
+        let permission = Notification.permission;
+        if (permission === 'default') {
+            // Pas de prompt agressif à l'ouverture du dashboard : seule une
+            // action explicite (bouton Profil & sécurité) demande l'autorisation.
+            if (!requestPermission) return;
+            permission = await Notification.requestPermission();
+        }
         if (permission !== 'granted') return;
         const sub = await reg.pushManager.subscribe({
             userVisibleOnly: true,
             applicationServerKey: urlBase64ToUint8Array(APP.config.vapidPublicKey)
         });
         await api('/push/subscribe', { method: 'POST', body: sub });
+        if (requestPermission) showToast('Notifications push activées.');
     } catch (_) { /* best effort */ }
 }

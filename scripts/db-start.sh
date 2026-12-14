@@ -16,9 +16,18 @@ if [ ! -x "$BIN/pg_ctl" ]; then
   fi
 fi
 
-if "$BIN/pg_ctl" -D "$DATA" status >/dev/null 2>&1; then
-  echo "✅ PostgreSQL est déjà démarré ($DATA)"
-  exit 0
+PIDFILE="$DATA/postmaster.pid"
+if [ -f "$PIDFILE" ]; then
+  PID="$(head -n 1 "$PIDFILE" 2>/dev/null || true)"
+  if [ -n "$PID" ] && [ -r "/proc/$PID/cmdline" ] \
+      && tr '\0' ' ' < "/proc/$PID/cmdline" | grep -q 'postgres'; then
+    echo "✅ PostgreSQL est déjà démarré ($DATA)"
+    exit 0
+  fi
+  # PID absent ou réutilisé par un autre programme (crash/kill brutal) :
+  # pg_ctl status croirait le serveur actif — on nettoie le fichier périmé.
+  echo "⚠️  postmaster.pid périmé (PID ${PID:-?}) : suppression, redémarrage..."
+  rm -f "$PIDFILE"
 fi
 
 "$BIN/pg_ctl" -D "$DATA" -l "$BASE/postgres.log" -o "-p $PORT -k /tmp" start

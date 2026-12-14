@@ -5,6 +5,7 @@
   "description": "Plateforme d'assistance routière : chauffeurs, mécaniciens et interventions en temps réel.",
   "main": "index.js",
   "scripts": {
+    "prestart": "node scripts/migrate.js",
     "start": "node index.js",
     "dev": "nodemon index.js",
     "db:init": "node scripts/db-init.js",
@@ -13,10 +14,12 @@
     "db:start": "bash scripts/db-start.sh",
     "db:stop": "bash scripts/db-stop.sh",
     "lint": "node scripts/check.js",
-    "test": "node --test test/*.test.js"
+    "lint:eslint": "eslint src scripts test api index.js eslint.config.js",
+    "test": "node --test test/*.test.js",
+    "test:db": "node --test test/db.integration.test.js"
   },
   "engines": {
-    "node": ">=18"
+    "node": ">=20 <24"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",
@@ -26,10 +29,13 @@
     "jsonwebtoken": "^9.0.0",
     "nodemailer": "^10.6.7",
     "pg": "^8.10.0",
+    "redis": "^4.7.1",
     "web-push": "^4.0.0",
     "ws": "^8.23.2"
   },
   "devDependencies": {
-    "nodemon": "^2.0.22"
+    "eslint": "^9.39.4",
+    "nodemon": "^2.0.22",
+    "prettier": "^3.10.3"
   }
 }

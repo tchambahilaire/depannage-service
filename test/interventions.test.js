@@ -18,6 +18,14 @@ function makeDb({ intervention }) {
     const handler = async (sql, params = []) => {
         if (/^\s*SELECT 1/.test(sql)) return { rows: [{ ok: 1 }] };
 
+        // authenticate(db) : rôle + token_version lus en base
+        if (/SELECT id, role, phone, token_version FROM users/.test(sql)) {
+            const row = [mechanicA, mechanicB, driver].find((u) => u.id === params[0]);
+            return row
+                ? { rows: [{ id: row.id, role: row.role, phone: row.phone, token_version: 0 }] }
+                : { rows: [] };
+        }
+
         // findIntervention (WITH_NAMES ... WHERE i.id = $1)
         if (/FROM interventions i\s+JOIN users d/.test(sql) && /WHERE i.id = \$1\s+LIMIT 1/i.test(sql)) {
             return { rows: params[0] === intervention.id ? [intervention] : [] };

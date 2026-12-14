@@ -37,8 +37,14 @@ exports.list = (db) => asyncHandler(async (req, res) => {
 exports.create = (db) => asyncHandler(async (req, res) => {
   const { calleeId, status } = req.body || {};
   if (!isUuid(calleeId)) throw new HttpError(400, 'Destinataire invalide.');
-  const allowed = ['missed', 'rejected', 'unavailable', 'ended', 'answered', 'ringing'];
-  const finalStatus = allowed.includes(status) ? status : 'missed';
+  if (calleeId === req.user.id) throw new HttpError(400, 'Appel vers soi-même impossible.');
+
+  const callee = await db.query('SELECT id FROM users WHERE id = $1 LIMIT 1', [calleeId]);
+  if (!callee.rows[0]) throw new HttpError(404, 'Destinataire introuvable.');
+
+  // Le client ne peut pas forger un statut final : seul 'ringing' (appel
+  // initié) ou, à défaut, 'missed' sont acceptés à la création.
+  const finalStatus = status === 'ringing' ? 'ringing' : 'missed';
   const result = await db.query(
     `INSERT INTO calls (caller_id, callee_id, status)
      VALUES ($1, $2, $3)

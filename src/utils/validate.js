@@ -170,7 +170,15 @@ function validateIntervention(body = {}) {
 function validateStatusUpdate(body = {}) {
     const status = body.status;
     if (!STATUSES.includes(status)) fail('Statut invalide.');
-    return { status };
+    return {
+        status,
+        // Prix final confirmé à la clôture (optionnel, positif ou nul).
+        finalPrice: optionalNumber(
+            body.finalPrice !== undefined ? body.finalPrice : body.priceFinal,
+            'Le prix final',
+            { min: 0, max: 10_000_000 }
+        ),
+    };
 }
 
 function validateReview(body = {}) {

@@ -33,6 +33,19 @@ function makeDb() {
         async query(sql, params = []) {
             if (/^\s*SELECT 1/.test(sql)) return { rows: [{ ok: 1 }] };
 
+            // authenticate(db)
+            if (/SELECT id, role, phone, token_version FROM users/.test(sql)) {
+                const row = [caller, callee].find((u) => u.id === params[0]);
+                return row
+                    ? { rows: [{ id: row.id, role: row.role, phone: row.phone, token_version: 0 }] }
+                    : { rows: [] };
+            }
+
+            // POST /api/calls : existence du destinataire
+            if (/SELECT id FROM users WHERE id = \$1/.test(sql)) {
+                return params[0] === callee.id ? { rows: [{ id: callee.id }] } : { rows: [] };
+            }
+
             // GET /api/calls
             if (/FROM calls c/.test(sql)) return { rows: [callRow] };
 
@@ -213,11 +226,11 @@ test('POST /api/push/subscribe enregistre la souscription', async () => {
         const response = await fetch(`${base}/api/push/subscribe`, {
             method: 'POST',
             headers: authHeaders(),
-            body: JSON.stringify({ endpoint: 'https://push.example/x', keys: { p256dh: 'cle-publique', auth: 'secret' } }),
+            body: JSON.stringify({ endpoint: 'https://push.example/x', keys: { p256dh: 'B' + 'a'.repeat(86), auth: 'a'.repeat(22) } }),
         });
         const body = await response.json();
         assert.equal(response.status, 200);
         assert.equal(body.success, true);
-        assert.deepEqual(db.lastPushParams, [caller.id, 'https://push.example/x', 'cle-publique', 'secret']);
+        assert.deepEqual(db.lastPushParams, [caller.id, 'https://push.example/x', 'B' + 'a'.repeat(86), 'a'.repeat(22)]);
     });
 });

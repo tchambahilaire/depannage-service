@@ -1,33 +1,37 @@
 # Checklist déploiement (avant tests utilisateurs)
 
-## Environnement
+## Cible de production
+- **Render uniquement pour le temps réel** (WebSocket/présence/appels) : `render.yaml`
+  build `npm ci`, start `npm start` (les migrations tournent via `prestart`).
+- Vercel (`api/index.js`) = API serverless **sans WebSocket** ; GitHub Pages = démo statique.
+- Ne pas présenter les trois comme équivalents.
+
+## Environnement (production)
 - `NODE_ENV=production`
-- `JWT_SECRET` : valeur longue, aléatoire, tenue secrète (ne jamais committer)
-- `CORS_ORIGIN` : domaines autorisés (pas `*` en prod si possible)
-- `PORT` : défini par l’hébergeur si applicable
+- `JWT_SECRET` : valeur longue et aléatoire (ex. `openssl rand -hex 32`), jamais commitée.
+  Sur Render, `generateValue: true` dans `render.yaml` le génère automatiquement.
+- `CORS_ORIGIN` : domaines réels uniquement (en production, sans valeur explicite l'app désactive CORS).
+- `PORT` : défini par l'hébergeur si applicable.
+- `DATABASE_URL` (recommandé, avec `sslmode=require`) **ou** `DB_HOST/DB_PORT/DB_NAME/DB_USER/DB_PASSWORD` + `DB_SSL=true` si requis.
+- Email : `APP_URL`, `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, `MAIL_FROM`, `LOGIN_MAIL_ENABLED` (ou `=false` pour désactiver proprement).
+- Optionnels mais déclarés sur Render : `GOOGLE_MAPS_API_KEY`, `STUN_URL`, `TURN_URL`, `TURN_USERNAME`, `TURN_CREDENTIAL`, `TURN_SECRET`, `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`.
 
 ## Base de données (PostgreSQL)
-- `DB_SSL=true` si requis par l’hébergeur
-- `DATABASE_URL` ou `DB_HOST/PORT/NAME/USER/PASSWORD` correctement renseignés
-- Schéma à jour (`npm run db:init` ou migrations appliquées)
-- Comptes démo supprimés/adaptés si nécessaire
-
-## Email (confirmations + reset futur)
-- `LOGIN_MAIL_ENABLED=true` si envoi souhaité
-- SMTP configuré (`SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`)
-- `MAIL_FROM` = adresse valide (alignée SPF/DKIM de votre domaine)
-- `APP_NAME` défini (ex. "Dépannage Service")
-
-## Proxy / IP
-- Si derrière un reverse proxy (Render, Nginx, Railway…) : `trust proxy` activé (déjà fait dans l’app)
+- Schéma + migrations appliqués automatiquement au démarrage (`prestart` → `scripts/migrate.js`, source unique : `db/schema.sql` puis `db/migrations/*.sql` dans l'ordre).
+- En production, un échec de migration **fait échouer le démarrage** (comportement voulu).
+- Pas de seed démo en production : `db:init` ne crée les comptes démo que hors production, ou avec `SEED_DEMO=1` explicite. Supprimer les comptes démo s'ils ont déjà été créés.
+- Compte administrateur : créé via `scripts/create-admin.js` avec `ADMIN_EMAIL`/`ADMIN_PHONE`/`ADMIN_PASSWORD` (aucun secret dans le code). Changer tout mot de passe admin ayant pu circuler.
+- Sauvegardes : activer PITR/Point-in-Time Recovery du fournisseur (Neon…) et vérifier la procédure de restauration (voir `EXPLOITATION.md`).
 
 ## Sécurité rapide
-- Mots de passe admin robustes
-- Pas de secrets dans le repo (`.env` ignoré)
-- HTTPS activé côté hébergeur
+- HTTPS activé côté hébergeur (HSTS servi en production par l'app).
+- Aucun secret dans le repo (`.env` ignoré par Git).
+- Proxy : `trust proxy` est activé dans l'app (Render/Nginx/Railway…).
 
 ## Vérifications post-déploiement
-- `GET /api/health` répond OK
-- Connexion/inscription fonctionnent
-- Envoi email testé (si activé)
-- Logs serveur consultables
+- `GET /api/health/live` répond OK (processus) et `GET /api/health` OK (base).
+- CI verte (lint + tests unitaires + intégration DB) sur le commit déployé.
+- Connexion/inscription fonctionnent ; les anciens tokens sont rejetés si `token_version` a été incrémenté.
+- Envoi email testé (si activé) : vérification + reset de mot de passe reçus par email uniquement.
+- Appel vocal testé dans le navigateur (politique micro `microphone=(self)`), présence WebSocket affichée.
+- Logs serveur consultables et lisibles (lignes JSON avec `requestId`).

@@ -3,6 +3,7 @@ const HttpError = require('../utils/http-error');
 const { validateIntervention, validateStatusUpdate } = require('../utils/validate');
 const { newId, mapIntervention } = require('../utils/serializers');
 const { sendInterventionNotificationEmail } = require('../utils/mailer');
+const { notifyUser } = require('../utils/notify');
 
 const WITH_NAMES = `
     SELECT i.*, d.name AS driver_name, d.phone AS driver_phone, d.email AS driver_email,
@@ -95,11 +96,19 @@ exports.create = (db) => asyncHandler(async (req, res) => {
 
     const row = await findIntervention(db, result.rows[0].id);
 
-    await notifyIntervention(
+    notifyIntervention(
         row.driver_email,
         row.driver_name,
         interventionMailDetails(row, 'created', 'driver')
     );
+    if (row.mechanic_id) {
+        await notifyUser(db, row.mechanic_id, {
+            type: 'intervention',
+            title: 'Nouvelle intervention',
+            body: `${row.panne_type} — ${row.address || 'adresse à préciser'}`,
+            interventionId: row.id,
+        });
+    }
 
     res.status(201).json({ success: true, intervention: mapIntervention(row) });
 });
@@ -119,8 +128,12 @@ exports.list = (db) => asyncHandler(async (req, res) => {
         params = [];
     }
 
+    const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 200, 1), 500);
+    const offset = Math.max(parseInt(req.query.offset, 10) || 0, 0);
+    params.push(limit, offset);
+
     const result = await db.query(
-        `${WITH_NAMES} ${where} ORDER BY i.created_at DESC LIMIT 200`,
+        `${WITH_NAMES} ${where} ORDER BY i.created_at DESC LIMIT $${params.length - 1} OFFSET $${params.length}`,
         params
     );
     res.json({ success: true, interventions: result.rows.map(mapIntervention) });
@@ -162,17 +175,23 @@ exports.accept = (db) => asyncHandler(async (req, res) => {
 
     const row = await findIntervention(db, req.params.id);
 
-    await notifyIntervention(
+    notifyIntervention(
         row.driver_email,
         row.driver_name,
         interventionMailDetails(row, 'accepted', 'driver')
     );
+    await notifyUser(db, row.driver_id, {
+        type: 'intervention',
+        title: 'Intervention acceptée',
+        body: `${row.mechanic_name || 'Un mécanicien'} a accepté votre demande.`,
+        interventionId: row.id,
+    });
 
     res.json({ success: true, intervention: mapIntervention(row) });
 });
 
 exports.updateStatus = (db) => asyncHandler(async (req, res) => {
-    const { status } = validateStatusUpdate(req.body);
+    const { status, finalPrice } = validateStatusUpdate(req.body);
     const current = await findIntervention(db, req.params.id);
 
     if (!current) throw new HttpError(404, 'Intervention introuvable.');
@@ -201,13 +220,22 @@ exports.updateStatus = (db) => asyncHandler(async (req, res) => {
     try {
         if (client) await client.query('BEGIN');
 
-        await runner.query(
-            'UPDATE interventions SET status = $1, updated_at = NOW() WHERE id = $2',
-            [status, current.id]
+        // Transition atomique : le statut courant est revérifié dans le
+        // UPDATE — deux clôtures concurrentes ne peuvent pas toutes deux
+        // passer (anti double-comptage du revenu mécanicien).
+        const updated = await runner.query(
+            `UPDATE interventions
+                SET status = $1, final_price = COALESCE($3, final_price), updated_at = NOW()
+              WHERE id = $2 AND status = $4
+              RETURNING id`,
+            [status, current.id, finalPrice, current.status]
         );
+        if (!updated.rows[0]) {
+            throw new HttpError(409, 'Statut déjà modifié par une autre requête.');
+        }
 
         if (status === 'completed' && current.mechanic_id) {
-            const amount = Number(current.estimated_price || 0);
+            const amount = Number(finalPrice ?? current.final_price ?? current.estimated_price ?? 0);
             await runner.query(
                 `UPDATE users
                     SET total_jobs = total_jobs + 1,
@@ -229,23 +257,81 @@ exports.updateStatus = (db) => asyncHandler(async (req, res) => {
     const row = await findIntervention(db, current.id);
 
     // Notification du chauffeur pour chaque changement de statut
-    // (accepted / en_route / completed / cancelled).
+    // (accepted / en_route / completed / cancelled) — email en arrière-plan.
     if (['accepted', 'en_route', 'completed', 'cancelled'].includes(status)) {
-        await notifyIntervention(
+        notifyIntervention(
             row.driver_email,
             row.driver_name,
             interventionMailDetails(row, status, 'driver')
         );
+        await notifyUser(db, row.driver_id, {
+            type: 'intervention',
+            title: `Intervention ${status}`,
+            body: `${row.panne_type} — ${row.address || ''}`,
+            interventionId: row.id,
+        });
     }
 
     // Si le chauffeur annule une intervention déjà assignée, prévenir le mécanicien.
     if (status === 'cancelled' && req.user.role === 'driver' && row.mechanic_id) {
-        await notifyIntervention(
+        notifyIntervention(
             row.mechanic_email,
             row.mechanic_name,
             interventionMailDetails(row, 'cancelled', 'mechanic')
         );
+        await notifyUser(db, row.mechanic_id, {
+            type: 'intervention',
+            title: 'Intervention annulée',
+            body: `${row.panne_type} — ${row.address || ''}`,
+            interventionId: row.id,
+        });
     }
 
     res.json({ success: true, intervention: mapIntervention(row) });
+});
+
+// Photos avant/après (panne, réparation) : dataUrl JPEG compressée côté
+// client, stockée telle quelle (max ~500 Ko) — stockage objet à brancher
+// en production (URLs signées) sur cette même table.
+exports.uploadMedia = (db) => asyncHandler(async (req, res) => {
+    const row = await findIntervention(db, req.params.id);
+    if (!row) throw new HttpError(404, 'Intervention introuvable.');
+    assertCanView(req.user, row);
+
+    const isParticipant = req.user.role === 'admin'
+        || row.driver_id === req.user.id
+        || row.mechanic_id === req.user.id;
+    if (!isParticipant) throw new HttpError(403, 'Accès à cette intervention refusé.');
+
+    const kind = req.body && ['before', 'after', 'other'].includes(req.body.kind) ? req.body.kind : 'other';
+    const dataUrl = req.body && req.body.dataUrl;
+    if (typeof dataUrl !== 'string' || !dataUrl.startsWith('data:image/') || dataUrl.length > 700_000) {
+        throw new HttpError(400, 'Photo invalide ou trop volumineuse (max ~500 Ko).');
+    }
+
+    const inserted = await db.query(
+        `INSERT INTO intervention_media (id, intervention_id, uploaded_by, kind, data_url)
+         VALUES ($1, $2, $3, $4, $5)
+         RETURNING id, intervention_id, uploaded_by, kind, data_url, created_at`,
+        [newId(), row.id, req.user.id, kind, dataUrl]
+    );
+
+    res.status(201).json({ success: true, media: inserted.rows[0] });
+});
+
+exports.listMedia = (db) => asyncHandler(async (req, res) => {
+    const row = await findIntervention(db, req.params.id);
+    if (!row) throw new HttpError(404, 'Intervention introuvable.');
+    assertCanView(req.user, row);
+
+    const result = await db.query(
+        `SELECT id, intervention_id AS "interventionId", uploaded_by AS "uploadedBy",
+                kind, data_url AS "dataUrl", created_at AS "createdAt"
+           FROM intervention_media
+          WHERE intervention_id = $1
+          ORDER BY created_at ASC`,
+        [row.id]
+    );
+
+    res.json({ success: true, media: result.rows });
 });
