@@ -527,6 +527,13 @@ function boot() {
         clearSession();
     }
 
+    // Hébergement statique (GitHub Pages, démo publique) : ouvrir directement
+    // le tableau de bord démo chauffeur, sans écran de connexion.
+    if (STATIC_HOST) {
+        enterDemo('driver', true);
+        return;
+    }
+
     if (APP.token) {
         APP.user = readStoredUser();
         renderLoading('Vérification de votre session…');
