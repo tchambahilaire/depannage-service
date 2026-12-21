@@ -12,6 +12,8 @@ CREATE TABLE IF NOT EXISTS users (
     workshop_name VARCHAR(120),
     base_price INTEGER NOT NULL DEFAULT 5000,
     cni_number VARCHAR(40),
+    profile_photo TEXT,
+    cni_photo TEXT,
     neighborhood VARCHAR(120),
     verified BOOLEAN NOT NULL DEFAULT FALSE,
     rating NUMERIC(2, 1) NOT NULL DEFAULT 5.0,
@@ -47,6 +49,18 @@ CREATE TABLE IF NOT EXISTS interventions (
     address TEXT,
     estimated_price INTEGER,
     final_price INTEGER,
+    quoted_price INTEGER,
+    quote_note TEXT,
+    quote_status VARCHAR(20) NOT NULL DEFAULT 'none'
+        CHECK (quote_status IN ('none', 'proposed', 'accepted', 'declined')),
+    quoted_at TIMESTAMPTZ,
+    quoted_by UUID REFERENCES users(id) ON DELETE SET NULL,
+    payment_status VARCHAR(20) NOT NULL DEFAULT 'unpaid'
+        CHECK (payment_status IN ('unpaid', 'pending', 'paid', 'failed', 'refunded')),
+    accepted_at TIMESTAMPTZ,
+    en_route_at TIMESTAMPTZ,
+    completed_at TIMESTAMPTZ,
+    cancelled_at TIMESTAMPTZ,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
@@ -140,7 +154,56 @@ CREATE TABLE IF NOT EXISTS intervention_media (
     kind VARCHAR(20) NOT NULL DEFAULT 'other'
         CHECK (kind IN ('before', 'after', 'other')),
     data_url TEXT NOT NULL,
+    storage_url TEXT,
+    mime_type VARCHAR(100),
+    size_bytes INTEGER,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
 CREATE INDEX IF NOT EXISTS idx_intervention_media_intervention ON intervention_media (intervention_id, created_at ASC);
+
+CREATE TABLE IF NOT EXISTS payments (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    intervention_id UUID NOT NULL REFERENCES interventions(id) ON DELETE CASCADE,
+    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    provider VARCHAR(40) NOT NULL DEFAULT 'manual',
+    amount INTEGER NOT NULL CHECK (amount >= 0),
+    currency VARCHAR(10) NOT NULL DEFAULT 'XAF',
+    status VARCHAR(20) NOT NULL DEFAULT 'pending'
+        CHECK (status IN ('pending', 'paid', 'failed', 'cancelled', 'refunded')),
+    reference TEXT UNIQUE,
+    idempotency_key TEXT,
+    checkout_url TEXT,
+    raw_payload JSONB,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    paid_at TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS idx_payments_intervention ON payments (intervention_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_payments_user ON payments (user_id, created_at DESC);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_payments_idempotency
+    ON payments (user_id, idempotency_key) WHERE idempotency_key IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS audit_logs (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    actor_id UUID REFERENCES users(id) ON DELETE SET NULL,
+    action VARCHAR(80) NOT NULL,
+    entity_type VARCHAR(40) NOT NULL,
+    entity_id UUID,
+    metadata JSONB,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_audit_logs_entity ON audit_logs (entity_type, entity_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_audit_logs_actor ON audit_logs (actor_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS idempotency_keys (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    key TEXT NOT NULL,
+    route VARCHAR(120) NOT NULL,
+    response_status INTEGER NOT NULL,
+    response_body JSONB NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    UNIQUE (user_id, key, route)
+);
+CREATE INDEX IF NOT EXISTS idx_idempotency_created ON idempotency_keys (created_at);

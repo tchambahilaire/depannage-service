@@ -184,6 +184,18 @@ async function handleSignalMessage(msg) {
                 showToast('Nouveau message reçu.');
             }
             return;
+        case 'chat:typing':
+            if (APP.activePeer && msg.from === APP.activePeer) {
+                const el = document.getElementById('peerTyping');
+                if (el) {
+                    el.textContent = msg.typing ? 'En train d’écrire…' : '';
+                    if (msg.typing) setTimeout(() => { if (el.textContent === 'En train d’écrire…') el.textContent = ''; }, 2500);
+                }
+            }
+            return;
+        case 'intervention:track':
+            if (typeof handleInterventionTrack === 'function') handleInterventionTrack(msg);
+            return;
         case 'presence':
             APP.presence = APP.presence || {};
             APP.presence[msg.userId] = { online: !!msg.online, at: Date.now() };

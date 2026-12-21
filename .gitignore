@@ -7,3 +7,7 @@ node_modules/
 *.tmp
 .vercel
 coverage/
+backups/
+
+# Uploads locaux
+public/uploads/

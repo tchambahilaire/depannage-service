@@ -8,11 +8,12 @@ const {
     validateChangePassword, validateDeleteAccount,
 } = require('../utils/validate');
 const { mapUser, mapMechanic } = require('../utils/serializers');
+const { audit } = require('../utils/audit');
 const { sendMechanicValidationEmail, sendVerificationEmail } = require('../utils/mailer');
 
 exports.me = (db) => asyncHandler(async (req, res) => {
     const result = await db.query(
-        `SELECT id, phone, email, name, role, workshop_name, base_price, neighborhood, cni_number, verified, rating, is_available, latitude, longitude, last_location_at, last_seen_at, total_jobs, total_money, created_at, updated_at FROM users WHERE id = $1`,
+        `SELECT id, phone, email, name, role, workshop_name, base_price, neighborhood, cni_number, profile_photo, cni_photo, verified, rating, is_available, latitude, longitude, last_location_at, last_seen_at, total_jobs, total_money, created_at, updated_at FROM users WHERE id = $1`,
         [req.user.id]
     );
 
@@ -126,7 +127,7 @@ exports.getContact = (db) => asyncHandler(async (req, res) => {
 
 exports.getUserById = (db) => asyncHandler(async (req, res) => {
     // Autorisation : admin ou propriétaire du profil
-    const targetUser = await db.query('SELECT id, phone, email, name, role, workshop_name, base_price, neighborhood, cni_number, verified, rating, is_available, latitude, longitude, last_location_at, last_seen_at, total_jobs, total_money, created_at, updated_at FROM users WHERE id = $1', [req.params.id]);
+    const targetUser = await db.query('SELECT id, phone, email, name, role, workshop_name, base_price, neighborhood, cni_number, profile_photo, cni_photo, verified, rating, is_available, latitude, longitude, last_location_at, last_seen_at, total_jobs, total_money, created_at, updated_at FROM users WHERE id = $1', [req.params.id]);
 
     if (!targetUser.rows[0]) throw new HttpError(404, 'Utilisateur introuvable.');
 
@@ -213,6 +214,8 @@ exports.updateMe = (db) => asyncHandler(async (req, res) => {
     if (data.workshopName !== undefined) push('workshop_name', data.workshopName);
     if (data.neighborhood !== undefined) push('neighborhood', data.neighborhood);
     if (data.cniNumber !== undefined) push('cni_number', data.cniNumber);
+    if (data.profilePhoto !== undefined) push('profile_photo', data.profilePhoto);
+    if (data.cniPhoto !== undefined) push('cni_photo', data.cniPhoto);
     if (data.basePrice !== undefined) push('base_price', data.basePrice);
     if (data.isAvailable !== undefined) push('is_available', data.isAvailable);
 
@@ -320,6 +323,14 @@ exports.setVerification = (db) => asyncHandler(async (req, res) => {
         sendMechanicValidationEmail(before.email, before.name, req.body.verified)
             .catch((error) => console.error('[users.setVerification] Erreur envoi mail validation:', error.message));
     }
+
+    await audit(db, {
+        actorId: req.user.id,
+        action: req.body.verified ? 'mechanic.verify' : 'mechanic.unverify',
+        entityType: 'user',
+        entityId: req.params.id,
+        metadata: { before: before.verified, after: req.body.verified },
+    });
 
     res.json({ success: true, user: mapUser(result.rows[0]) });
 });

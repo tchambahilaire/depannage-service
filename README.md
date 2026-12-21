@@ -8,7 +8,8 @@ Plateforme d'assistance routière : les chauffeurs signalent une panne, les méc
 - **Temps réel & GPS** : position réelle du chauffeur lors d'une demande, partage automatique de la position des mécaniciens, carte Leaflet et actualisation automatique des demandes (12 s) avec notifications.
 - **Validation des mécaniciens** : les nouveaux mécaniciens doivent être validés par un administrateur avant d'apparaître auprès des chauffeurs et d'accepter des interventions.
 - **Backend propre** : API Express structurée (`src/config`, `controllers`, `routes`, `middleware`, `utils`) avec validation des entrées, JWT, mots de passe hachés (bcrypt), limitation de débit sur l'auth, en-têtes de sécurité, gestion d'erreurs centralisée.
-- **Base de données** : schéma PostgreSQL (`db/schema.sql`) pour utilisateurs, interventions, avis et messages + script d'initialisation.
+- **Base de données** : schéma PostgreSQL (`db/schema.sql`) pour utilisateurs, interventions, avis et messages + script d'initialisation et migrations versionnées (`db/migrations/`).
+- **Fonctionnalités avancées** : dispatch géographique (classement des mécaniciens par distance/charge/note), timeline des interventions, devis accepté/refusé, paiements avec webhook signé, journal d'audit, idempotence des requêtes et diagnostic IA (mode règles par défaut).
 
 ## Stack
 
@@ -24,6 +25,7 @@ Plateforme d'assistance routière : les chauffeurs signalent une panne, les méc
 .
 ├── api/index.js                  # entrée serverless Vercel
 ├── db/schema.sql                 # schéma PostgreSQL
+├── db/migrations/                # migrations versionnées (003 = fonctionnalités avancées)
 ├── index.js                      # entrée serveur (local / Render)
 ├── public/
 │   ├── index.html                # shell HTML
@@ -53,13 +55,22 @@ Renseigner ensuite les variables de `.env` (au minimum `JWT_SECRET` et les accè
 
 ## Base de données
 
-Avec une instance PostgreSQL disponible :
+### Option A — Docker (recommandé)
+
+```bash
+npm run db:up      # démarre PostgreSQL (docker compose)
+npm run db:init    # crée le schéma + comptes démo
+# npm run db:down  # arrêter
+# npm run db:reset # supprimer le volume (données perdues)
+```
+
+### Option B — PostgreSQL déjà installé
 
 ```bash
 npm run db:init
 ```
 
-Sans PostgreSQL système (installation portable) :
+### Option C — Installation portable (sans root)
 
 ```bash
 npm run db:install
@@ -68,15 +79,28 @@ npm run db:init
 # npm run db:stop   # pour arrêter
 ```
 
+Sauvegarde : `npm run db:backup` (dump dans `backups/`).
+
 ## Démarrage
 
 ```bash
-npm run dev     # développement (nodemon)
-npm start       # production
+npm run dev      # développement (nodemon, sortie minimale)
+npm run dev:all  # démarre la DB (docker ou portable) puis l'app
+npm start        # production
 ```
 
 - Application : http://localhost:5000
 - Santé API : http://localhost:5000/api/health
+
+## Inscription (chauffeurs et mécaniciens)
+
+L'inscription d'un chauffeur ou d'un mécanicien exige désormais :
+
+- le **numéro CNI** ;
+- une **photo de profil** (JPEG/PNG/WEBP/GIF, 4 Mo max côté navigateur) ;
+- une **photo de la CNI** (mêmes formats).
+
+Ces champs sont stockés dans la base (`users.profile_photo`, `users.cni_photo`, via la migration `004_user_photos.sql`) et peuvent être mis à jour depuis « Profil & sécurité ». Un e-mail de confirmation/vérification est envoyé à l'inscription ; l'API renvoie `mailConfirmationSent` pour indiquer si l'envoi SMTP a réussi. La configuration SMTP reste obligatoire pour recevoir cet e-mail (voir `.env.example`). Le changement de mot de passe est disponible depuis « Profil & sécurité » (`PATCH /api/users/me/password`).
 
 ## Comptes de démonstration
 
@@ -118,8 +142,21 @@ Les boutons de démonstration sur l'écran de connexion ouvrent des comptes loca
 | `PATCH` | `/api/users/:id/verification` | admin | Valider / retirer un mécanicien |
 | `POST` | `/api/interventions` | chauffeur | Créer une intervention |
 | `GET` | `/api/interventions` | authentifié | Lister les interventions |
+| `GET` | `/api/interventions/:id/timeline` | concerné | Historique daté de l'intervention |
+| `GET` | `/api/interventions/:id/candidates` | chauffeur/admin | Mécaniciens classés (distance, note, charge) |
 | `POST` | `/api/interventions/:id/accept` | mécanicien | Accepter une intervention |
-| `PATCH` | `/api/interventions/:id/status` | concerné | Mettre à jour le statut |
+| `PATCH` | `/api/interventions/:id/status` | concerné | Mettre à jour le statut (+ horodatage) |
+| `POST` | `/api/interventions/:id/quote` | mécanicien assigné | Proposer un devis |
+| `POST` | `/api/interventions/:id/quote/decision` | chauffeur | Accepter / refuser le devis |
+| `POST` | `/api/interventions/:id/media` | participant | Photo (dataUrl ou storageUrl) |
+| `GET` | `/api/interventions/:id/media` | concerné | Photos de l'intervention |
+| `POST` | `/api/interventions/:id/payments` | chauffeur | Initier un paiement |
+| `GET` | `/api/interventions/:id/payments` | participant | Historique des paiements |
+| `POST` | `/api/payments/webhook` | signature HMAC | Notification de paiement fournisseur |
+| `POST` | `/api/payments/:id/confirm` | admin | Confirmer un paiement manuellement |
+| `POST` | `/api/ai/diagnose` | authentifié | Diagnostic (IA si configurée, sinon règles) |
+| `GET` | `/api/audit` | admin | Journal d'audit |
+| `GET` | `/api/metrics` | public* | Métriques Prometheus (*token si `METRICS_TOKEN`) |
 | `POST` | `/api/reviews` | chauffeur | Laisser un avis |
 | `GET` | `/api/reviews/mechanic/:id` | public | Avis d'un mécanicien |
 | `POST` | `/api/messages` | authentifié | Envoyer un message |
@@ -131,6 +168,11 @@ En-tête requis pour les routes protégées :
 ```http
 Authorization: Bearer <token>
 ```
+
+Les opérations de création (intervention, devis, décision, paiement) acceptent un en-tête
+`Idempotency-Key` : une clé identique rejoue la même réponse sans recréer la ressource.
+Le webhook de paiement exige `PAYMENT_WEBHOOK_SECRET` et l'en-tête
+`X-Payment-Signature: sha256=<HMAC-SHA256 du corps brut>`.
 
 ## Tests
 

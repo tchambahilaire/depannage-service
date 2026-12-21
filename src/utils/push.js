@@ -1,33 +1,41 @@
-// Chargement gardé : le push est optionnel (clés VAPID non obligatoires).
-// Un module absent ne doit jamais empêcher le serveur de démarrer.
-let webpush = null;
-try {
-  webpush = require('web-push');
-} catch (_) {
-  webpush = null;
+// Push web (VAPID) optionnel.
+// web-push v4 est ESM : on le charge en import() dynamique pour éviter
+// le warning "CommonJS module ... loading ES Module ... require()" sous Node 20+.
+let webpushPromise;
+let configuredFor = null;
+
+function getWebpush() {
+  if (!webpushPromise) {
+    webpushPromise = import('web-push')
+      .then((mod) => mod.default || mod)
+      .catch(() => null);
+  }
+  return webpushPromise;
 }
 
-let configured = false;
-
-function configurePush() {
-  if (!webpush) return false;
-  if (configured) return true;
+async function configurePush() {
+  const webpush = await getWebpush();
+  if (!webpush) return null;
   const publicKey = process.env.VAPID_PUBLIC_KEY;
   const privateKey = process.env.VAPID_PRIVATE_KEY;
   const subject = process.env.VAPID_SUBJECT || 'mailto:support@depannage.cm';
-  if (!publicKey || !privateKey) return false;
-  try {
-    webpush.setVapidDetails(subject, publicKey, privateKey);
-    configured = true;
-    return true;
-  } catch (e) {
-    console.warn('[push] configuration invalide:', e.message);
-    return false;
+  if (!publicKey || !privateKey) return null;
+  const key = `${subject}|${publicKey}|${privateKey}`;
+  if (configuredFor !== key) {
+    try {
+      webpush.setVapidDetails(subject, publicKey, privateKey);
+      configuredFor = key;
+    } catch (e) {
+      console.warn('[push] configuration invalide:', e.message);
+      return null;
+    }
   }
+  return webpush;
 }
 
 async function sendPushToUser(db, userId, payload) {
-  if (!configurePush() || !db) return { sent: 0 };
+  const webpush = await configurePush();
+  if (!webpush || !db) return { sent: 0 };
   let subs = [];
   try {
     const r = await db.query('SELECT endpoint, p256dh, auth FROM push_subscriptions WHERE user_id = $1', [userId]);

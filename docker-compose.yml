@@ -1,0 +1,21 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: depannage-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${DB_USER:-app_user}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-depannage123}
+      POSTGRES_DB: ${DB_NAME:-depannage_db}
+    ports:
+      - "${DB_PORT:-5432}:5432"
+    volumes:
+      - depannage_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-app_user} -d ${DB_NAME:-depannage_db}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  depannage_pgdata:

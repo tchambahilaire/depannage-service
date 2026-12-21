@@ -30,8 +30,14 @@ function createApp({ db = pool } = {}) {
         ? { origin: false }
         : (env.corsOrigin === '*' ? {} : { origin: env.corsOrigin.split(',').map((item) => item.trim()) });
     app.use(cors(corsOptions));
-    app.use(express.json({ limit: '1mb' }));
-    app.use(express.urlencoded({ extended: false, limit: '1mb' }));
+    // Le corps brut est conservé pour vérifier la signature des webhooks
+    // de paiement (HMAC calculé sur les octets exacts reçus).
+    // Limite portée à 8 Mo pour accepter les photos d'inscription (base64).
+    app.use(express.json({
+        limit: '8mb',
+        verify: (req, _res, buf) => { req.rawBody = Buffer.from(buf); },
+    }));
+    app.use(express.urlencoded({ extended: false, limit: '8mb' }));
 
     // Limite les tentatives d'authentification (anti brute force).
     app.use('/api/auth', createRateLimiter({ windowMs: 15 * 60 * 1000, max: 60, name: 'auth', byIdentifier: true, message: 'Trop de tentatives de connexion, réessayez plus tard.' }));
@@ -69,22 +75,21 @@ const app = createApp();
 async function start() {
     try {
         await pool.query('SELECT 1');
-        console.log('✅ Base de données connectée');
     } catch (error) {
         if (env.isProduction) {
-            console.error('❌ Base de données indisponible au démarrage (production) : arrêt -', error.message);
+            console.error('Base de données indisponible au démarrage (production) : arrêt -', error.message);
             process.exit(1);
         }
-        console.warn('⚠️  Base de données indisponible au démarrage :', error.message);
-        console.warn('   Lancez `npm run db:init` après avoir démarré PostgreSQL.');
+        console.warn('Base de données indisponible au démarrage :', error.message);
+        console.warn('Démarrez PostgreSQL puis relancez (ex: npm run db:up && npm run db:init, ou npm run dev:all).');
     }
 
     if (env.isProduction && process.env.LOGIN_MAIL_ENABLED !== 'false' && !isMailConfigured()) {
-        console.warn('⚠️  SMTP non configuré en production : emails (reset/vérification) non envoyés');
+        console.warn('SMTP non configuré en production : emails (reset/vérification) non envoyés');
     }
 
     const server = app.listen(env.port, () => {
-        console.log(`🚀 Serveur sur http://localhost:${env.port} (${env.nodeEnv})`);
+        console.log(`[server] démarré sur http://localhost:${env.port}`);
     });
 
     const wss = attachSignaling(server, { db: pool });

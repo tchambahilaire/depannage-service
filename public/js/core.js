@@ -646,6 +646,106 @@ function enterDemo(role, silent) {
     renderDashboard();
 }
 
+function openChangePasswordModal() {
+    if (APP.guest || APP.demo) {
+        showToast('Connectez-vous avec un vrai compte pour changer le mot de passe.', true);
+        return;
+    }
+    closeChangePasswordModal();
+    const overlay = document.createElement('div');
+    overlay.id = 'changePasswordModal';
+    overlay.className = 'modal-overlay';
+    overlay.innerHTML = `
+        <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="changePasswordTitle">
+            <div class="modal-head">
+                <div>
+                    <p class="eyebrow" style="margin:0 0 4px">Sécurité du compte</p>
+                    <h3 id="changePasswordTitle" style="margin:0;font-size:1.1rem">Changer le mot de passe</h3>
+                </div>
+                <button type="button" class="icon-btn" onclick="closeChangePasswordModal()" aria-label="Fermer">
+                    <i class="fas fa-xmark"></i>
+                </button>
+            </div>
+            <p style="margin:0 0 14px;color:var(--muted);font-size:.86rem">Pour votre sécurité, saisissez votre mot de passe actuel puis choisissez-en un nouveau.</p>
+            <form class="auth-form" onsubmit="event.preventDefault(); submitChangePassword();">
+                <label class="field">
+                    <span>Mot de passe actuel</span>
+                    <input id="cpCurrent" type="password" autocomplete="current-password" placeholder="Votre mot de passe actuel" required>
+                </label>
+                <label class="field">
+                    <span>Nouveau mot de passe</span>
+                    <input id="cpNew" type="password" autocomplete="new-password" placeholder="Au moins 8 caractères" minlength="8" required>
+                </label>
+                <label class="field">
+                    <span>Confirmer le nouveau mot de passe</span>
+                    <input id="cpConfirm" type="password" autocomplete="new-password" placeholder="Répétez le nouveau mot de passe" minlength="8" required>
+                </label>
+                <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:4px;flex-wrap:wrap">
+                    <button type="button" class="btn-ghost" style="width:auto" onclick="closeChangePasswordModal()">Annuler</button>
+                    <button type="submit" class="btn-primary" id="cpSubmitBtn" style="width:auto">
+                        <i class="fas fa-key"></i> Mettre à jour
+                    </button>
+                </div>
+            </form>
+            <p style="margin:12px 0 0;font-size:.76rem;color:var(--muted)"><i class="fas fa-circle-info"></i> Après modification, vous serez déconnecté sur tous vos appareils.</p>
+        </div>
+    `;
+    overlay.addEventListener('click', (e) => {
+        if (e.target === overlay) closeChangePasswordModal();
+    });
+    document.body.appendChild(overlay);
+    document.getElementById('cpCurrent')?.focus();
+}
+
+function closeChangePasswordModal() {
+    document.getElementById('changePasswordModal')?.remove();
+}
+
+async function submitChangePassword() {
+    const currentPassword = (document.getElementById('cpCurrent')?.value || '');
+    const newPassword = (document.getElementById('cpNew')?.value || '');
+    const confirm = (document.getElementById('cpConfirm')?.value || '');
+
+    if (!currentPassword || !newPassword || !confirm) {
+        showToast('Veuillez remplir tous les champs.', true);
+        return;
+    }
+    if (newPassword.length < 8) {
+        showToast('Le nouveau mot de passe doit contenir au moins 8 caractères.', true);
+        return;
+    }
+    if (newPassword !== confirm) {
+        showToast('Les mots de passe ne correspondent pas.', true);
+        return;
+    }
+    if (currentPassword === newPassword) {
+        showToast('Le nouveau mot de passe doit être différent de l\'actuel.', true);
+        return;
+    }
+
+    const btn = document.getElementById('cpSubmitBtn');
+    if (btn) { btn.disabled = true; btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Mise à jour...'; }
+
+    try {
+        const data = await api('/users/me/password', {
+            method: 'PATCH',
+            body: { currentPassword, newPassword },
+        });
+        closeChangePasswordModal();
+        showToast((data && data.message) || 'Mot de passe modifié. Reconnectez-vous.');
+        // Le serveur révoque tous les refresh tokens : on déconnecte localement.
+        clearSession();
+        updateBanners();
+        APP.isLogin = true;
+        APP.authView = 'login';
+        showWidget(false);
+        renderAuth();
+    } catch (error) {
+        showToast(error.message || 'Impossible de changer le mot de passe.', true);
+        if (btn) { btn.disabled = false; btn.innerHTML = '<i class="fas fa-key"></i> Mettre à jour'; }
+    }
+}
+
 async function logout() {
     try { endCall(true); } catch (_) {}
     if (CALL.ws) { try { CALL.ws.close(); } catch (_) {} CALL.ws = null; CALL.wsReady = false; }
@@ -831,8 +931,18 @@ function registerFormHtml() {
                     <input id="regPassword" type="password" autocomplete="new-password" placeholder="8 caractères min." required>
                 </label>
                 <label class="field">
-                    <span>Numéro CNI (optionnel)</span>
-                    <input id="regCNI" type="text" placeholder="Ex. 1234567890123">
+                    <span>Numéro CNI (obligatoire)</span>
+                    <input id="regCNI" type="text" placeholder="Ex. 1234567890123" required>
+                </label>
+            </div>
+            <div class="form-row">
+                <label class="field">
+                    <span>Photo de profil (obligatoire)</span>
+                    <input id="regProfilePhoto" type="file" accept="image/jpeg,image/png,image/webp,image/gif" required>
+                </label>
+                <label class="field">
+                    <span>Photo de la CNI (obligatoire)</span>
+                    <input id="regCniPhoto" type="file" accept="image/jpeg,image/png,image/webp,image/gif" required>
                 </label>
             </div>
             <div class="role-buttons" id="regRole">
@@ -1045,6 +1155,22 @@ async function login() {
     }
 }
 
+function readImage(file, label) {
+    return new Promise((resolve, reject) => {
+        if (!file) return reject(new Error(`${label} obligatoire.`));
+        if (!/^image\/(jpeg|jpg|png|webp|gif)$/i.test(file.type)) {
+            return reject(new Error(`${label} doit être une image (JPEG, PNG, WEBP ou GIF).`));
+        }
+        if (file.size > 4 * 1024 * 1024) {
+            return reject(new Error(`${label} ne doit pas dépasser 4 Mo.`));
+        }
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result));
+        reader.onerror = () => reject(new Error(`Impossible de lire ${label}.`));
+        reader.readAsDataURL(file);
+    });
+}
+
 async function register() {
     const name = document.getElementById('regName')?.value.trim();
     const phone = document.getElementById('regPhone')?.value.trim();
@@ -1056,8 +1182,8 @@ async function register() {
     const neighborhood = document.getElementById('regNeighborhood')?.value.trim();
     const basePrice = document.getElementById('regBasePrice')?.value;
 
-    if (!name || !phone || !email || !password) {
-        showToast('Veuillez remplir le nom, le téléphone, l\'e-mail et le mot de passe.', true);
+    if (!name || !phone || !email || !password || !cniNumber) {
+        showToast('Remplissez le nom, le téléphone, l\'e-mail, le mot de passe et le numéro CNI.', true);
         return;
     }
     if (password.length < 8) {
@@ -1071,6 +1197,16 @@ async function register() {
         return;
     }
 
+    let profilePhoto;
+    let cniPhoto;
+    try {
+        profilePhoto = await readImage(document.getElementById('regProfilePhoto')?.files?.[0], 'La photo de profil');
+        cniPhoto = await readImage(document.getElementById('regCniPhoto')?.files?.[0], 'La photo de la CNI');
+    } catch (error) {
+        showToast(error.message, true);
+        return;
+    }
+
     try {
         const data = await api('/auth/register', {
             method: 'POST',
@@ -1080,7 +1216,9 @@ async function register() {
                 email: email || undefined,
                 password: password,
                 role: role,
-                cniNumber: cniNumber || undefined,
+                cniNumber: cniNumber,
+                profilePhoto: profilePhoto,
+                cniPhoto: cniPhoto,
                 workshopName: role === 'mechanic' ? (workshopName || undefined) : undefined,
                 neighborhood: neighborhood || undefined,
                 basePrice: role === 'mechanic' && basePrice !== '' ? Number(basePrice) : undefined
@@ -1092,8 +1230,11 @@ async function register() {
         APP.user = data.user;
         saveUser();
         addNotification('Nouveau compte', name + ' a rejoint Dépannage Service');
-        showToast('Compte créé avec succès. Bienvenue !');
-        showToast('Un email de bienvenue a été envoyé (pensez à vérifier les spams).');
+        if (data.mailConfirmationSent) {
+            showToast('Compte créé ! Confirmation envoyée par e-mail (pensez à vérifier les spams).');
+        } else {
+            showToast('Compte créé, mais la confirmation par e-mail n\'a pas pu être envoyée. Vérifiez la configuration SMTP.', true);
+        }
         await renderDashboard();
     } catch (error) {
         showToast(error.message || "Erreur lors de l'inscription.", true);

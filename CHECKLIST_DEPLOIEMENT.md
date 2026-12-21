@@ -15,6 +15,7 @@
 - `DATABASE_URL` (recommandé, avec `sslmode=require`) **ou** `DB_HOST/DB_PORT/DB_NAME/DB_USER/DB_PASSWORD` + `DB_SSL=true` si requis.
 - Email : `APP_URL`, `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, `MAIL_FROM`, `LOGIN_MAIL_ENABLED` (ou `=false` pour désactiver proprement).
 - Optionnels mais déclarés sur Render : `GOOGLE_MAPS_API_KEY`, `STUN_URL`, `TURN_URL`, `TURN_USERNAME`, `TURN_CREDENTIAL`, `TURN_SECRET`, `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`.
+- Fonctionnalités avancées : `PAYMENT_PROVIDER`, `PAYMENT_WEBHOOK_SECRET` (obligatoire pour `/api/payments/webhook`, HMAC-SHA256 sur le corps brut), `PUBLIC_BASE_URL`, `AI_API_KEY` / `AI_MODEL` / `AI_BASE_URL` (diagnostic IA, repli sur règles locales), `REDIS_URL`, `METRICS_TOKEN` (protège `/api/metrics`).
 
 ## Base de données (PostgreSQL)
 - Schéma + migrations appliqués automatiquement au démarrage (`prestart` → `scripts/migrate.js`, source unique : `db/schema.sql` puis `db/migrations/*.sql` dans l'ordre).

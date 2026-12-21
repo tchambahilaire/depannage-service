@@ -71,6 +71,20 @@ function optionalEmail(value) {
     return normalizeEmail(value);
 }
 
+function normalizePhoto(value, field, { required = false } = {}) {
+    if (value === undefined || value === null || value === '') {
+        if (required) fail(`${field} est requise.`);
+        return null;
+    }
+    if (typeof value !== 'string') fail(`${field} est invalide.`);
+    const photo = value.trim();
+    const isDataUrl = /^data:image\/(?:jpeg|jpg|png|webp|gif);base64,[A-Za-z0-9+/=\s]+$/.test(photo);
+    const isHttpUrl = /^https?:\/\/[^\s]+$/i.test(photo) && photo.length <= 2000;
+    if (!isDataUrl && !isHttpUrl) fail(`${field} doit être une image (JPEG, PNG, WEBP ou GIF).`);
+    if (photo.length > 5 * 1024 * 1024) fail(`${field} ne doit pas dépasser 5 Mo.`);
+    return photo;
+}
+
 function optionalNumber(value, field, { min = 0, max = Number.MAX_SAFE_INTEGER } = {}) {
     if (value === undefined || value === null || value === '') return null;
     const parsed = Number(value);
@@ -91,6 +105,11 @@ function validateRegister(body = {}) {
     const role = body.role || 'driver';
     if (!['driver', 'mechanic'].includes(role)) fail('Le rôle doit être driver ou mechanic.');
 
+    // Identité obligatoire pour les chauffeurs et mécaniciens.
+    const cniNumber = requireString(body.cniNumber, 'Le numéro CNI', { min: 5, max: 40 });
+    const profilePhoto = normalizePhoto(body.profilePhoto, 'La photo de profil', { required: true });
+    const cniPhoto = normalizePhoto(body.cniPhoto, 'La photo de la CNI', { required: true });
+
     return {
         phone,
         email,
@@ -99,7 +118,9 @@ function validateRegister(body = {}) {
         role,
         workshopName: optionalString(body.workshopName, "Le nom de l'atelier", 120),
         neighborhood: optionalString(body.neighborhood, 'Le quartier', 120),
-        cniNumber: optionalString(body.cniNumber, 'Le numéro CNI', 40),
+        cniNumber,
+        profilePhoto,
+        cniPhoto,
         basePrice: optionalNumber(body.basePrice, 'Le prix de base', { min: 0, max: 10_000_000 }) || 5000,
     };
 }
@@ -143,7 +164,9 @@ function validateProfileUpdate(body = {}) {
     if (body.email !== undefined) data.email = optionalEmail(body.email);
     if (body.workshopName !== undefined) data.workshopName = optionalString(body.workshopName, "Le nom de l'atelier", 120);
     if (body.neighborhood !== undefined) data.neighborhood = optionalString(body.neighborhood, 'Le quartier', 120);
-    if (body.cniNumber !== undefined) data.cniNumber = optionalString(body.cniNumber, 'Le numéro CNI', 40);
+    if (body.cniNumber !== undefined) data.cniNumber = requireString(body.cniNumber, 'Le numéro CNI', { min: 5, max: 40 });
+    if (body.profilePhoto !== undefined) data.profilePhoto = normalizePhoto(body.profilePhoto, 'La photo de profil');
+    if (body.cniPhoto !== undefined) data.cniPhoto = normalizePhoto(body.cniPhoto, 'La photo de la CNI');
     if (body.basePrice !== undefined) {
         data.basePrice = optionalNumber(body.basePrice, 'Le prix de base', { min: 0, max: 10_000_000 });
     }
@@ -225,6 +248,30 @@ function validateDeleteAccount(body = {}) {
     };
 }
 
+function validateQuote(body = {}) {
+    const quotedPrice = optionalNumber(body.quotedPrice ?? body.price ?? body.amount, 'Le prix proposé', { min: 0, max: 10_000_000 });
+    if (quotedPrice === null || quotedPrice === undefined) fail('Le prix proposé est requis.');
+    return {
+        quotedPrice,
+        note: optionalString(body.note ?? body.quoteNote, 'La note', 500),
+    };
+}
+
+function validateQuoteDecision(body = {}) {
+    const action = String(body.action || '').trim().toLowerCase();
+    if (!['accept', 'decline'].includes(action)) fail('Action devis invalide (accept ou decline).');
+    return { action };
+}
+
+function validatePaymentIntent(body = {}) {
+    return {
+        provider: optionalString(body.provider, 'Le fournisseur', 40) || 'manual',
+        amount: optionalNumber(body.amount, 'Le montant', { min: 0, max: 10_000_000 }),
+        phone: optionalString(body.phone, 'Le téléphone', 30),
+        checkoutUrl: optionalString(body.checkoutUrl, "L'URL de paiement", 1000),
+    };
+}
+
 module.exports = {
     ROLES,
     STATUSES,
@@ -242,4 +289,7 @@ module.exports = {
     validateResetPassword,
     validateChangePassword,
     validateDeleteAccount,
+    validateQuote,
+    validateQuoteDecision,
+    validatePaymentIntent,
 };

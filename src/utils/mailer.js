@@ -137,15 +137,21 @@ async function sendWelcomeEmail(toEmail, userName) {
 
 async function sendVerificationEmail(toEmail, userName, verifyToken) {
   const transporter = createTransporter();
+  const appUrl = (process.env.APP_URL || 'http://localhost:5000').replace(/\/$/, '');
+  const verifyUrl = `${appUrl}/?verifyEmailToken=${encodeURIComponent(verifyToken)}`;
   if (!transporter) {
-    console.warn('[mailer] SMTP non configuré: email de vérification non envoyé.');
-    return { sent: false, reason: 'smtp_not_configured' };
+    if (process.env.NODE_ENV === 'production') {
+      console.warn('[mailer] SMTP non configuré: email de vérification non envoyé.');
+      return { sent: false, reason: 'smtp_not_configured' };
+    }
+    console.warn('[mailer] SMTP non configuré (dev): email de vérification non envoyé.');
+    console.info(`[mailer][DEV] Lien de vérification pour ${maskEmail(toEmail)} : ${verifyUrl}`);
+    console.info(`[mailer][DEV] Token de vérification : ${verifyToken}`);
+    return { sent: false, reason: 'logged_to_console' };
   }
   const from = process.env.MAIL_FROM || process.env.SMTP_USER;
   const appName = process.env.APP_NAME || 'Dépannage Service';
   const safeName = escapeHtml(userName || 'utilisateur');
-  const appUrl = (process.env.APP_URL || 'http://localhost:5000').replace(/\/$/, '');
-  const verifyUrl = `${appUrl}/?verifyEmailToken=${encodeURIComponent(verifyToken)}`;
   const subject = `Vérifiez votre email - ${appName}`;
   const text = `Bonjour ${userName || 'utilisateur'},\n\nVeuillez vérifier votre adresse email pour ${appName}.\n\nToken: ${verifyToken}\nLien: ${verifyUrl}\n\nCe lien expire dans 24 heures.\n\n— ${appName}`;
   const html = `
@@ -169,16 +175,22 @@ async function sendVerificationEmail(toEmail, userName, verifyToken) {
 
 async function sendPasswordResetEmail(toEmail, userName, resetToken) {
   const transporter = createTransporter();
+  const appUrl = (process.env.APP_URL || 'http://localhost:5000').replace(/\/$/, '');
+  const resetUrl = `${appUrl}/?resetToken=${encodeURIComponent(resetToken)}`;
   if (!transporter) {
-    console.warn('[mailer] SMTP non configuré: email de réinitialisation non envoyé.');
-    return { sent: false, reason: 'smtp_not_configured' };
+    if (process.env.NODE_ENV === 'production') {
+      console.warn('[mailer] SMTP non configuré: email de réinitialisation non envoyé.');
+      return { sent: false, reason: 'smtp_not_configured' };
+    }
+    console.warn('[mailer] SMTP non configuré (dev): email de réinitialisation non envoyé.');
+    console.info(`[mailer][DEV] Lien de réinitialisation pour ${maskEmail(toEmail)} : ${resetUrl}`);
+    console.info(`[mailer][DEV] Token de réinitialisation : ${resetToken}`);
+    return { sent: false, reason: 'logged_to_console' };
   }
 
   const from = process.env.MAIL_FROM || process.env.SMTP_USER;
   const appName = process.env.APP_NAME || 'Dépannage Service';
   const safeName = escapeHtml(userName || 'utilisateur');
-  const appUrl = (process.env.APP_URL || 'http://localhost:5000').replace(/\/$/, '');
-  const resetUrl = `${appUrl}/?resetToken=${encodeURIComponent(resetToken)}`;
   const subject = `Réinitialisation de votre mot de passe ${appName}`;
 
   const text = `Bonjour ${userName || 'utilisateur'},\n\nVous avez demandé la réinitialisation de votre mot de passe ${appName}.\n\nToken de réinitialisation : ${resetToken}\nLien : ${resetUrl}\n\nCe lien/token expire dans 1 heure. Si vous n'êtes pas à l'origine de cette demande, ignorez cet email.\n\n— ${appName}`;

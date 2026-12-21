@@ -10,6 +10,8 @@ const reviewsRoutes = require('./reviews.routes');
 const messagesRoutes = require('./messages.routes');
 const callsRoutes = require('./calls.routes');
 const notificationsRoutes = require('./notifications.routes');
+const paymentsRoutes = require('./payments.routes');
+const aiRoutes = require('./ai.routes');
 const usersController = require('../controllers/users.controller');
 
 function withTimeout(promise, ms) {
@@ -108,6 +110,51 @@ module.exports = (db) => {
         res.json({ success: true });
     }));
 
+    // Métriques simples (Prometheus text) - protégé en production par METRICS_TOKEN
+    router.get('/metrics', asyncHandler(async (req, res) => {
+        const token = process.env.METRICS_TOKEN || '';
+        if (token) {
+            const provided = req.headers['x-metrics-token'] || req.query.token || '';
+            if (String(provided) !== token) return res.status(401).type('text/plain').send('unauthorized');
+        }
+        let users=0, interventions=0, payments=0;
+        try { users = Number((await db.query('SELECT COUNT(*)::int AS c FROM users')).rows[0].c); } catch (_) {}
+        try { interventions = Number((await db.query('SELECT COUNT(*)::int AS c FROM interventions')).rows[0].c); } catch (_) {}
+        try { payments = Number((await db.query("SELECT COUNT(*)::int AS c FROM payments WHERE status='paid'")).rows[0].c); } catch (_) {}
+        const lines = [
+            '# HELP depannage_users_total Total users',
+            '# TYPE depannage_users_total gauge',
+            `depannage_users_total ${users}`,
+            '# HELP depannage_interventions_total Total interventions',
+            '# TYPE depannage_interventions_total gauge',
+            `depannage_interventions_total ${interventions}`,
+            '# HELP depannage_payments_paid_total Total paid payments',
+            '# TYPE depannage_payments_paid_total gauge',
+            `depannage_payments_paid_total ${payments}`,
+            '# HELP depannage_uptime_seconds Process uptime',
+            '# TYPE depannage_uptime_seconds gauge',
+            `depannage_uptime_seconds ${Math.round(process.uptime())}`,
+        ];
+        res.type('text/plain; version=0.0.4').send(lines.join('\n') + '\n');
+    }));
+
+    // Audit log (admin)
+    router.get('/audit', authenticate(db), asyncHandler(async (req, res) => {
+        if (req.user.role !== 'admin') return res.status(403).json({ success: false, message: 'Admin requis.' });
+        const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 100, 1), 500);
+        const offset = Math.max(parseInt(req.query.offset, 10) || 0, 0);
+        const r = await db.query(
+            `SELECT a.id, a.actor_id AS "actorId", u.name AS "actorName", a.action, a.entity_type AS "entityType",
+                    a.entity_id AS "entityId", a.metadata, a.created_at AS "createdAt"
+               FROM audit_logs a
+               LEFT JOIN users u ON u.id = a.actor_id
+              ORDER BY a.created_at DESC
+              LIMIT $1 OFFSET $2`,
+            [limit, offset]
+        );
+        res.json({ success: true, logs: r.rows, pagination: { limit, offset, count: r.rows.length } });
+    }));
+
     router.use('/auth', authRoutes(db));
     router.use('/users', usersRoutes(db));
     router.use('/interventions', interventionsRoutes(db));
@@ -115,6 +162,10 @@ module.exports = (db) => {
     router.use('/messages', messagesRoutes(db));
     router.use('/calls', callsRoutes(db));
     router.use('/notifications', notificationsRoutes(db));
+    // /payments/webhook est public (signature HMAC) ; les autres routes
+    // /payments/* et /ai/* exigent un JWT (voir leurs routeurs).
+    router.use('/payments', paymentsRoutes(db));
+    router.use('/ai', aiRoutes(db));
 
     return router;
 };

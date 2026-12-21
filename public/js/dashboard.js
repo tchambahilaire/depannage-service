@@ -30,6 +30,10 @@ function headerHtml() {
                         <small>${APP.guest ? 'Mode invité' : esc(roleName(APP.user.role))}</small>
                     </span>
                 </div>
+                ${(!APP.guest && !APP.demo) ? `
+                <button class="icon-btn" onclick="openChangePasswordModal()" aria-label="Changer le mot de passe" title="Changer le mot de passe">
+                    <i class="fas fa-key"></i>
+                </button>` : ''}
                 <button class="icon-btn" onclick="logout()" aria-label="Se déconnecter">
                     <i class="fas fa-right-from-bracket"></i>
                 </button>
@@ -274,23 +278,44 @@ function interventionItemHtml(item, role) {
         <button class="btn-ghost" style="width:auto;min-height:34px;margin:0;padding:0 10px;font-size:.74rem" onclick="startChatWith('${esc(contactId)}')" title="Message"><i class="fas fa-message"></i></button>
     ` : '';
 
+    const trackBtn = (contactId && ['accepted','en_route'].includes(item.status))
+        ? `<button class="btn-ghost" style="width:auto;min-height:34px;margin:0;padding:0 10px;font-size:.74rem" onclick="openTrackingModal('${esc(item.id)}')" title="Suivi live"><i class="fas fa-location-crosshairs"></i></button>`
+        : '';
+    const quoteBtnMechanic = (role === 'mechanic' && isMine && ['accepted','en_route'].includes(item.status))
+        ? `<button class="btn-ghost" style="width:auto;min-height:34px;margin:0;padding:0 10px;font-size:.74rem" onclick="openQuoteModal('${esc(item.id)}')"><i class="fas fa-file-invoice-dollar"></i> Devis</button>`
+        : '';
+    const quoteBtnsDriver = (role === 'driver' && item.quoteStatus === 'proposed')
+        ? `<button class="btn-success" style="width:auto;min-height:34px;margin:0;padding:0 10px;font-size:.74rem" onclick="respondQuote('${esc(item.id)}','accept')">Accepter devis</button>
+           <button class="btn-ghost" style="width:auto;min-height:34px;margin:0;padding:0 10px;font-size:.74rem" onclick="respondQuote('${esc(item.id)}','decline')">Refuser</button>`
+        : '';
+    const payBtn = (role === 'driver' && item.status === 'completed' && item.paymentStatus !== 'paid')
+        ? `<button class="btn-primary" style="width:auto;min-height:34px;margin:0;padding:0 10px;font-size:.74rem" onclick="openPaymentModal('${esc(item.id)}')"><i class="fas fa-credit-card"></i> Payer</button>`
+        : '';
+
     if (role === 'driver' && ['pending', 'accepted', 'en_route'].includes(item.status)) {
-        actions = `${contactActions}<button class="btn-ghost" style="width:auto;min-height:34px;margin:0;padding:0 12px;font-size:.74rem" onclick="cancelIntervention('${esc(item.id)}')">Annuler</button>`;
+        actions = `${contactActions}${trackBtn}${quoteBtnsDriver}<button class="btn-ghost" style="width:auto;min-height:34px;margin:0;padding:0 12px;font-size:.74rem" onclick="cancelIntervention('${esc(item.id)}')">Annuler</button>`;
     } else if (role === 'mechanic' && item.status === 'pending') {
         actions = `${contactActions}<button class="btn-success" style="width:auto;min-height:34px;margin:0;padding:0 12px;font-size:.74rem" onclick="acceptIntervention('${esc(item.id)}')">Accepter</button>`;
     } else if (role === 'mechanic' && isMine && item.status === 'accepted') {
-        actions = `${contactActions}<button class="btn-primary" style="width:auto;min-height:34px;margin:0;padding:0 12px;font-size:.74rem" onclick="updateInterventionStatus('${esc(item.id)}', 'en_route')">En route</button>`;
+        actions = `${contactActions}${trackBtn}${quoteBtnMechanic}<button class="btn-primary" style="width:auto;min-height:34px;margin:0;padding:0 12px;font-size:.74rem" onclick="updateInterventionStatus('${esc(item.id)}', 'en_route')">En route</button>`;
     } else if (role === 'mechanic' && isMine && item.status === 'en_route') {
-        actions = `${contactActions}<button class="btn-success" style="width:auto;min-height:34px;margin:0;padding:0 12px;font-size:.74rem" onclick="openCompleteModal('${esc(item.id)}', ${Number(item.estimatedPrice || 0)})">Terminer</button>`;
+        actions = `${contactActions}${trackBtn}${quoteBtnMechanic}<button class="btn-success" style="width:auto;min-height:34px;margin:0;padding:0 12px;font-size:.74rem" onclick="openCompleteModal('${esc(item.id)}', ${Number(item.estimatedPrice || 0)})">Terminer</button>`;
     } else if (role === 'driver' && item.status === 'completed') {
-        actions = `${contactActions}<button class="btn-primary" style="width:auto;min-height:34px;margin:0;padding:0 12px;font-size:.74rem" onclick="openReviewModal('${esc(item.id)}', '${esc(item.mechanicId || '')}')">Noter</button>`;
+        actions = `${contactActions}${payBtn}<button class="btn-primary" style="width:auto;min-height:34px;margin:0;padding:0 12px;font-size:.74rem" onclick="openReviewModal('${esc(item.id)}', '${esc(item.mechanicId || '')}')">Noter</button>`;
     } else {
-        actions = contactActions;
+        actions = `${contactActions}${trackBtn}`;
     }
 
     const personLabel = role === 'driver'
         ? (item.mechanicName ? 'Mécanicien : ' + esc(item.mechanicName) : 'En attente de mécanicien')
         : (item.driverName ? 'Chauffeur : ' + esc(item.driverName) : 'Chauffeur');
+
+    const quoteInfo = item.quoteStatus && item.quoteStatus !== 'none'
+        ? `<div><small>Devis: ${formatCFA(item.quotedPrice || 0)} · ${esc(item.quoteStatus)}</small></div>`
+        : '';
+    const payInfo = item.paymentStatus && item.paymentStatus !== 'unpaid'
+        ? `<div><small>Paiement: ${esc(item.paymentStatus)}</small></div>`
+        : '';
 
     return `
         <div class="fleet-item" style="align-items:flex-start;">
@@ -299,6 +324,7 @@ function interventionItemHtml(item, role) {
                 <div><small>${esc(item.address || item.description || 'Sans adresse')}</small></div>
                 <div><small>${personLabel} · ${formatDate(item.createdAt)}</small></div>
                 ${statusTimelineHtml(item.status)}
+                ${quoteInfo}${payInfo}
             </div>
             <div style="display:flex;flex-direction:column;align-items:flex-end;gap:6px;flex:0 0 auto;">
                 <span class="verification-badge ${statusBadge(item.status)}">${esc(statusLabel(item.status))}</span>
@@ -909,6 +935,11 @@ function openRequestModal(mechanicId) {
             <span>Description de la panne</span>
             <textarea id="reqDescription" placeholder="Décrivez brièvement le problème…"></textarea>
         </label>
+        <div style="margin:-4px 0 12px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+            <button type="button" class="btn-ghost" style="width:auto;margin:0;min-height:34px;padding:0 12px;font-size:.76rem" onclick="runAiDiagnosis()"><i class="fas fa-wand-magic-sparkles"></i> Analyse IA</button>
+            <small style="color:var(--muted)">Diagnostic + estimation auto</small>
+        </div>
+        <div id="aiDiagnosisResult" style="display:none;margin:0 0 12px;padding:10px 12px;border:1px solid var(--line);border-radius:12px;background:var(--surface-2);font-size:.82rem"></div>
         <label class="field">
             <span>Photo de la panne (optionnel)</span>
             <input id="reqPhoto" type="file" accept="image/*" capture="environment">
@@ -970,6 +1001,63 @@ async function uploadInterventionPhoto(interventionId, kind, dataUrl) {
         method: 'POST',
         body: { kind: kind, dataUrl: dataUrl }
     });
+}
+
+async function runAiDiagnosis() {
+    const box = document.getElementById('aiDiagnosisResult');
+    const description = document.getElementById('reqDescription')?.value.trim() || '';
+    const panneType = APP.selectedService || '';
+    if (!box) return;
+    box.style.display = 'block';
+    box.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Analyse en cours…';
+    try {
+        let diagnosis;
+        if (APP.demo || APP.guest) {
+            diagnosis = localAiDiagnosis(panneType, description);
+        } else {
+            const data = await api('/ai/diagnose', { method: 'POST', body: { panneType, description, latitude: APP.requestPosition?.latitude, longitude: APP.requestPosition?.longitude } });
+            diagnosis = data.diagnosis;
+        }
+        renderAiDiagnosis(diagnosis);
+        if (diagnosis && diagnosis.panneType && SERVICES[diagnosis.panneType]) {
+            // suggestion douce : on ne force pas, on affiche juste
+        }
+    } catch (error) {
+        box.innerHTML = '<span style="color:#dc2626">Analyse indisponible : ' + esc(error.message || 'erreur') + '</span>';
+    }
+}
+
+function localAiDiagnosis(panneType, description) {
+    const text = (panneType + ' ' + description).toLowerCase();
+    const rules = [
+        [/pneu|crev|gonfl|roue/, 'pneu', 'medium', 'Crevaison/usure ou pression insuffisante.', ['Sécuriser le véhicule','Contrôler le pneu','Réparer/remplacer','Vérifier la pression']],
+        [/batter|demarr|démarr|charge/, 'batterie', 'medium', 'Batterie déchargée ou alternateur défaillant.', ['Mesurer tension','Contrôler cosses','Tester alternateur','Booster/remplacer']],
+        [/moteur|surchauff|fum|huile/, 'moteur', 'high', 'Surchauffe ou défaut mécanique.', ['Couper moteur','Vérifier huile/liquide','Inspecter fuites','Diagnostic atelier']],
+        [/frein|plaquette|disque/, 'freins', 'high', 'Usure freinage ou fuite liquide.', ['Ne pas rouler','Contrôler plaquettes/disques','Vérifier liquide','Tester freinage']],
+        [/remor|tract|accident/, 'remorquage', 'high', 'Véhicule immobilisé.', ['Sécuriser zone','Vérifier accrochage','Remorquage atelier']],
+    ];
+    const rule = rules.find(r => r[0].test(text)) || ['','autre','medium','Diagnostic sur place recommandé.',['Sécuriser','Décrire symptômes','Contrôle visuel']];
+    const base = APP.selectedPrice || 5000;
+    return { source:'rules', panneType: rule[1], severity: rule[2], likelyCause: rule[3], checklist: rule[4], estimatedPrice:{min:Math.round(base*0.8/100)*100, max:Math.round(base*1.25/100)*100, currency:'XAF'}, summary:`Panne probable: ${rule[1]}. ${rule[3]}` };
+}
+
+function renderAiDiagnosis(d) {
+    const box = document.getElementById('aiDiagnosisResult');
+    if (!box || !d) return;
+    const sev = ({low:'Faible',medium:'Moyenne',high:'Élevée'})[d.severity] || d.severity || '—';
+    const price = d.estimatedPrice ? `${formatCFA(d.estimatedPrice.min || 0)} – ${formatCFA(d.estimatedPrice.max || 0)}` : '—';
+    const list = (d.checklist || []).map(x => `<li>${esc(x)}</li>`).join('');
+    box.style.display = 'block';
+    box.innerHTML = `
+        <div style="display:flex;justify-content:space-between;gap:8px;align-items:flex-start;margin-bottom:6px">
+            <strong><i class="fas fa-robot"></i> Diagnostic IA</strong>
+            <span class="badge ${d.severity==='high'?'badge-red':d.severity==='medium'?'badge-orange':'badge-green'}">${esc(sev)}</span>
+        </div>
+        <div style="margin-bottom:6px">${esc(d.summary || d.likelyCause || 'Analyse effectuée.')}</div>
+        <div style="margin-bottom:6px"><strong>Cause probable :</strong> ${esc(d.likelyCause || '—')}</div>
+        <div style="margin-bottom:6px"><strong>Estimation :</strong> ${price}</div>
+        ${list ? `<div><strong>Checklist mécano :</strong><ul style="margin:6px 0 0 18px">${list}</ul></div>` : ''}
+        <small style="color:var(--muted);display:block;margin-top:6px">Source: ${esc(d.source || 'rules')}${d.fallback ? ' (fallback)' : ''}</small>`;
 }
 
 async function submitIntervention(mechanicId) {
@@ -1051,9 +1139,13 @@ async function submitIntervention(mechanicId) {
             persistDemo('demo_interventions', APP.interventions);
             refreshDemoStats();
         } else {
-            const data = await api('/interventions', { method: 'POST', body: payload });
+            const idem = (crypto && crypto.randomUUID) ? crypto.randomUUID() : ('idem-' + Date.now() + '-' + Math.random().toString(16).slice(2));
+            const data = await api('/interventions', { method: 'POST', body: payload, headers: { 'Idempotency-Key': idem } });
             createdId = data.intervention ? data.intervention.id : null;
             APP.interventions.unshift(data.intervention);
+            if (data.estimate && data.estimate.suggestedPrice) {
+                showToast('Estimation auto: ' + formatCFA(data.estimate.suggestedPrice) + (data.estimate.distanceKm ? ' · ' + data.estimate.distanceKm + ' km' : ''));
+            }
         }
         if (photoDataUrl && createdId) {
             try {
@@ -1600,3 +1692,188 @@ function refreshChat() {
     return showChat(APP.activePeer);
 }
 
+
+// -----------------------------
+// Devis / Paiement / Suivi live (avancé)
+// -----------------------------
+async function openQuoteModal(interventionId) {
+    const it = (APP.interventions || []).find(i => i.id === interventionId);
+    const current = it ? Number(it.quotedPrice || it.estimatedPrice || 0) : 0;
+    showModal('Proposer un devis', `
+        <label class="field"><span>Montant (XAF)</span><input id="quoteAmount" type="number" min="0" step="100" value="${current}"></label>
+        <label class="field"><span>Note (optionnel)</span><textarea id="quoteNote" placeholder="Détails du devis…"></textarea></label>
+    `, `
+        <button class="btn-ghost" style="flex:1;margin:0" onclick="closeModal()">Annuler</button>
+        <button class="btn-primary" style="flex:1;margin:0" onclick="submitQuote('${esc(interventionId)}')">Envoyer le devis</button>
+    `);
+}
+
+async function submitQuote(interventionId) {
+    const quotedPrice = Number(document.getElementById('quoteAmount')?.value || 0);
+    const note = document.getElementById('quoteNote')?.value.trim() || '';
+    try {
+        if (APP.demo || APP.guest) {
+            const it = (APP.interventions || []).find(i => i.id === interventionId);
+            if (it) { it.quotedPrice = quotedPrice; it.quoteStatus = 'proposed'; it.quoteNote = note; }
+            persistDemo('demo_interventions', APP.interventions);
+        } else {
+            const data = await api('/interventions/' + encodeURIComponent(interventionId) + '/quote', { method:'POST', body:{ quotedPrice, note } });
+            const idx = (APP.interventions||[]).findIndex(i => i.id === interventionId);
+            if (idx >= 0) APP.interventions[idx] = data.intervention;
+        }
+        closeModal();
+        showToast('Devis envoyé.');
+        renderDashboard();
+    } catch (e) { showToast(e.message || 'Erreur devis', true); }
+}
+
+async function respondQuote(interventionId, action) {
+    try {
+        if (APP.demo || APP.guest) {
+            const it = (APP.interventions || []).find(i => i.id === interventionId);
+            if (it) { it.quoteStatus = action === 'accept' ? 'accepted' : 'declined'; if (action==='accept') it.estimatedPrice = it.quotedPrice; }
+            persistDemo('demo_interventions', APP.interventions);
+        } else {
+            const data = await api('/interventions/' + encodeURIComponent(interventionId) + '/quote/respond', { method:'POST', body:{ action } });
+            const idx = (APP.interventions||[]).findIndex(i => i.id === interventionId);
+            if (idx >= 0) APP.interventions[idx] = data.intervention;
+        }
+        showToast(action === 'accept' ? 'Devis accepté.' : 'Devis refusé.');
+        renderDashboard();
+    } catch (e) { showToast(e.message || 'Erreur devis', true); }
+}
+
+async function openPaymentModal(interventionId) {
+    const it = (APP.interventions || []).find(i => i.id === interventionId);
+    const amount = Number(it?.finalPrice ?? it?.quotedPrice ?? it?.estimatedPrice ?? 0);
+    showModal('Paiement Mobile Money', `
+        <p style="margin-bottom:10px">Montant à payer : <strong>${formatCFA(amount)}</strong></p>
+        <label class="field"><span>Fournisseur</span>
+            <select id="payProvider">
+                <option value="wave">Wave</option>
+                <option value="orange_money">Orange Money</option>
+                <option value="mtn_momo">MTN MoMo</option>
+                <option value="manual">Manuel (espèces/reçu)</option>
+            </select>
+        </label>
+        <label class="field"><span>Téléphone Mobile Money (optionnel)</span><input id="payPhone" type="tel" placeholder="6xx xxx xxx"></label>
+        <div id="payResult" style="font-size:.82rem;color:var(--muted)"></div>
+    `, `
+        <button class="btn-ghost" style="flex:1;margin:0" onclick="closeModal()">Fermer</button>
+        <button class="btn-primary" style="flex:1;margin:0" onclick="submitPayment('${esc(interventionId)}', ${amount})"><i class="fas fa-lock"></i> Initier le paiement</button>
+    `);
+}
+
+async function submitPayment(interventionId, amount) {
+    const provider = document.getElementById('payProvider')?.value || 'manual';
+    const phone = document.getElementById('payPhone')?.value.trim() || '';
+    const box = document.getElementById('payResult');
+    try {
+        if (APP.demo || APP.guest) {
+            const it = (APP.interventions || []).find(i => i.id === interventionId);
+            if (it) { it.paymentStatus = 'paid'; }
+            persistDemo('demo_interventions', APP.interventions);
+            if (box) box.innerHTML = '<span style="color:#16a34a">Paiement démo confirmé.</span>';
+            showToast('Paiement démo confirmé.');
+            setTimeout(() => { closeModal(); renderDashboard(); }, 600);
+            return;
+        }
+        const idem = (crypto && crypto.randomUUID) ? crypto.randomUUID() : ('pay-' + Date.now());
+        const data = await api('/payments/interventions/' + encodeURIComponent(interventionId) + '/intent', {
+            method:'POST',
+            body:{ provider, amount, phone },
+            headers:{ 'Idempotency-Key': idem }
+        });
+        const p = data.payment || {};
+        if (box) box.innerHTML = `<div style="padding:10px;border:1px solid var(--line);border-radius:10px;background:var(--surface-2)">
+            <div><strong>Référence :</strong> ${esc(p.reference || '')}</div>
+            <div><strong>Statut :</strong> ${esc(p.status || 'pending')}</div>
+            <div style="margin-top:6px;color:var(--muted)">${esc(data.instructions || '')}</div>
+            ${p.checkoutUrl ? `<div style="margin-top:8px"><a class="btn-primary" style="display:inline-flex;text-decoration:none;width:auto;padding:8px 12px" href="${esc(p.checkoutUrl)}" target="_blank" rel="noopener">Ouvrir le paiement</a></div>` : ''}
+        </div>`;
+        showToast('Paiement initié.');
+        await loadDashboardData();
+        renderDashboard();
+    } catch (e) {
+        if (box) box.innerHTML = `<span style="color:#dc2626">${esc(e.message || 'Erreur paiement')}</span>`;
+    }
+}
+
+// ---- Suivi live ----
+let TRACK = { map:null, marker:null, meMarker:null, watchId:null, interventionId:null, peerId:null };
+
+function stopTracking() {
+    if (TRACK.watchId && navigator.geolocation) navigator.geolocation.clearWatch(TRACK.watchId);
+    TRACK.watchId = null;
+    TRACK.interventionId = null;
+    TRACK.peerId = null;
+}
+
+async function openTrackingModal(interventionId) {
+    const it = (APP.interventions || []).find(i => i.id === interventionId);
+    if (!it) return showToast('Intervention introuvable.', true);
+    const peerId = (APP.user.id === it.driverId) ? it.mechanicId : it.driverId;
+    TRACK.interventionId = interventionId;
+    TRACK.peerId = peerId;
+    showModal('Suivi en direct', `
+        <div id="trackMap" class="tracking-map" style="height:300px;margin:0 0 10px">
+            <div class="empty-state"><i class="fas fa-location-crosshairs fa-spin"></i> Chargement carte…</div>
+        </div>
+        <div id="trackMeta" style="font-size:.82rem;color:var(--muted)">En attente de position…</div>
+    `, `
+        <button class="btn-ghost" style="flex:1;margin:0" onclick="stopTracking();closeModal()">Fermer</button>
+        <button class="btn-primary" style="flex:1;margin:0" onclick="startLiveTracking()"><i class="fas fa-location-arrow"></i> Partager ma position</button>
+    `);
+    setTimeout(() => initTrackingMap(it), 50);
+}
+
+function initTrackingMap(it) {
+    const el = document.getElementById('trackMap');
+    if (!el || !window.L) { if (el) el.innerHTML = '<div class="empty-state">Carte indisponible.</div>'; return; }
+    const lat = Number(it.latitude || (APP.user && APP.user.latitude) || 3.848);
+    const lng = Number(it.longitude || (APP.user && APP.user.longitude) || 11.502);
+    TRACK.map = L.map(el).setView([lat, lng], 13);
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { attribution: '&copy; OpenStreetMap' }).addTo(TRACK.map);
+    if (it.latitude && it.longitude) {
+        L.marker([Number(it.latitude), Number(it.longitude)]).addTo(TRACK.map).bindPopup('Lieu de panne').openPopup();
+    }
+}
+
+function startLiveTracking() {
+    if (!navigator.geolocation) return showToast('Géolocalisation indisponible.', true);
+    if (TRACK.watchId) return showToast('Partage déjà actif.');
+    TRACK.watchId = navigator.geolocation.watchPosition((pos) => {
+        const lat = pos.coords.latitude;
+        const lng = pos.coords.longitude;
+        const meta = document.getElementById('trackMeta');
+        if (meta) meta.textContent = `Ma position: ${lat.toFixed(5)}, ${lng.toFixed(5)} (±${Math.round(pos.coords.accuracy)}m)`;
+        if (TRACK.map && window.L) {
+            if (!TRACK.meMarker) TRACK.meMarker = L.marker([lat, lng]).addTo(TRACK.map).bindPopup('Moi');
+            else TRACK.meMarker.setLatLng([lat, lng]);
+        }
+        if (typeof signalSendSafe === 'function' && TRACK.peerId) {
+            signalSendSafe({ type:'intervention:track', to: TRACK.peerId, interventionId: TRACK.interventionId, latitude: lat, longitude: lng });
+        }
+        // aussi persister côté serveur (best effort)
+        if (!APP.demo && !APP.guest && APP.token) {
+            api('/users/me/location', { method:'PATCH', body:{ latitude: lat, longitude: lng } }).catch(() => {});
+        }
+    }, () => showToast('Impossible de lire la position.', true), { enableHighAccuracy:true, maximumAge:2000, timeout:10000 });
+    showToast('Partage de position activé.');
+}
+
+function handleInterventionTrack(msg) {
+    if (!msg || (TRACK.interventionId && msg.interventionId && msg.interventionId !== TRACK.interventionId)) {
+        // hors modal: simple toast discret
+        return;
+    }
+    const lat = Number(msg.latitude); const lng = Number(msg.longitude);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
+    const meta = document.getElementById('trackMeta');
+    if (meta) meta.textContent = `Position partenaire: ${lat.toFixed(5)}, ${lng.toFixed(5)} · ${new Date(msg.ts || Date.now()).toLocaleTimeString()}`;
+    if (TRACK.map && window.L) {
+        if (!TRACK.marker) TRACK.marker = L.marker([lat, lng]).addTo(TRACK.map).bindPopup('Partenaire');
+        else TRACK.marker.setLatLng([lat, lng]);
+        try { TRACK.map.panTo([lat,lng]); } catch (_) {}
+    }
+}

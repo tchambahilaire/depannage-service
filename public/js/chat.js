@@ -88,7 +88,7 @@ async function showChat(peerId) {
             <div>
                 <strong>${esc(contact ? contact.name : 'Contact')}</strong>
                 <div><small>${peerPhone ? esc(peerPhone) : 'Numéro indisponible'}</small></div>
-                <div><small id="peerPresence">${esc(peerPresenceLabel)}</small></div>
+                <div><small id="peerPresence">${esc(peerPresenceLabel)}</small> <small id="peerTyping" style="color:var(--primary);margin-left:6px"></small></div>
             </div>
             <div style="display:flex;gap:8px;flex-wrap:wrap">
                 ${(!APP.demo && !APP.guest) ? `<button class="btn-primary" style="width:auto;min-height:36px;margin:0;padding:0 12px;font-size:.78rem" onclick="startCall('${esc(APP.activePeer)}', '${esc(contact ? contact.name : 'Contact')}', '${esc(peerPhone || '')}')"><i class="fas fa-phone"></i> Appel audio</button>` : ''}
@@ -103,7 +103,7 @@ async function showChat(peerId) {
                 ${messages.length ? messages.map(messageBubbleHtml).join('') : `<div class="empty-state"><i class="fas fa-message"></i>Démarrez la conversation avec ${esc(contact ? contact.name : 'ce contact')}.</div>`}
             </div>
             <form class="chat-input" onsubmit="event.preventDefault(); sendChatMessage();">
-                <input id="chatInput" type="text" maxlength="2000" placeholder="Votre message…" autocomplete="off">
+                <input id="chatInput" type="text" maxlength="2000" placeholder="Votre message…" autocomplete="off" oninput="emitChatTyping(true)">
                 <button type="submit"><i class="fas fa-paper-plane"></i> Envoyer</button>
             </form>
         </div>
@@ -123,6 +123,19 @@ async function showChat(peerId) {
 function selectChatPeer(peerId) {
     APP.activePeer = peerId;
     showChat(peerId);
+}
+
+let _typingTimer = null;
+function emitChatTyping(isTyping) {
+    if (!APP.activePeer || typeof signalSendSafe !== 'function') return;
+    if (isTyping) {
+        signalSendSafe({ type:'chat:typing', to: APP.activePeer, typing: true });
+        clearTimeout(_typingTimer);
+        _typingTimer = setTimeout(() => signalSendSafe({ type:'chat:typing', to: APP.activePeer, typing:false }), 1500);
+    } else {
+        clearTimeout(_typingTimer);
+        signalSendSafe({ type:'chat:typing', to: APP.activePeer, typing:false });
+    }
 }
 
 async function sendChatMessage() {
@@ -153,6 +166,7 @@ async function sendChatMessage() {
             }
         }
         input.value = '';
+        emitChatTyping(false);
         await showChat(APP.activePeer);
     } catch (error) {
         showToast(error.message, true);
@@ -458,6 +472,22 @@ function showSecuritySettings() {
                     <input id="profileBasePrice" type="number" min="0" step="500" value="${Number(user.basePrice || 5000)}">
                 </label>
             ` : ''}
+            ${(user.role === 'driver' || user.role === 'mechanic') ? `
+                <label class="field">
+                    <span>Numéro CNI</span>
+                    <input id="profileCni" type="text" value="${esc(user.cniNumber || '')}" required>
+                </label>
+                <div class="form-row">
+                    <label class="field">
+                        <span>Photo de profil${user.profilePhoto ? ' (actuelle)' : ' (obligatoire)'}</span>
+                        <input id="profilePhoto" type="file" accept="image/jpeg,image/png,image/webp,image/gif" ${user.profilePhoto ? '' : 'required'}>
+                    </label>
+                    <label class="field">
+                        <span>Photo de la CNI${user.cniPhoto ? ' (actuelle)' : ' (obligatoire)'}</span>
+                        <input id="profileCniPhoto" type="file" accept="image/jpeg,image/png,image/webp,image/gif" ${user.cniPhoto ? '' : 'required'}>
+                    </label>
+                </div>
+            ` : ''}
             <button class="btn-primary" type="submit"><i class="fas fa-floppy-disk"></i> Enregistrer les modifications</button>
         </form>
         <div class="message success" style="margin-top:18px;">
@@ -601,9 +631,26 @@ async function saveProfile() {
     const workshopName = document.getElementById('profileWorkshop')?.value.trim();
     const neighborhood = document.getElementById('profileNeighborhood')?.value.trim();
     const basePrice = document.getElementById('profileBasePrice')?.value;
+    const cniNumber = document.getElementById('profileCni')?.value.trim();
+    const photoInput = document.getElementById('profilePhoto');
+    const cniPhotoInput = document.getElementById('profileCniPhoto');
 
     if (!name || name.length < 2) {
         showToast('Le nom doit contenir au moins 2 caractères.', true);
+        return;
+    }
+    if ((APP.user?.role === 'driver' || APP.user?.role === 'mechanic') && (!cniNumber || cniNumber.length < 5)) {
+        showToast('Le numéro CNI est obligatoire (5 caractères minimum).', true);
+        return;
+    }
+
+    let profilePhoto;
+    let cniPhoto;
+    try {
+        if (photoInput?.files?.[0]) profilePhoto = await readImage(photoInput.files[0], 'La photo de profil');
+        if (cniPhotoInput?.files?.[0]) cniPhoto = await readImage(cniPhotoInput.files[0], 'La photo de la CNI');
+    } catch (error) {
+        showToast(error.message, true);
         return;
     }
 
@@ -613,6 +660,9 @@ async function saveProfile() {
         APP.user.workshop = workshopName || '';
         APP.user.neighborhood = neighborhood || '';
         if (basePrice !== undefined) APP.user.basePrice = Number(basePrice);
+        if (cniNumber) APP.user.cniNumber = cniNumber;
+        if (profilePhoto) APP.user.profilePhoto = profilePhoto;
+        if (cniPhoto) APP.user.cniPhoto = cniPhoto;
         saveUser();
         showToast('Profil mis à jour.');
         await renderDashboard();
@@ -625,6 +675,9 @@ async function saveProfile() {
         if (workshopName) body.workshopName = workshopName;
         if (neighborhood) body.neighborhood = neighborhood;
         if (basePrice !== undefined && basePrice !== '') body.basePrice = Number(basePrice);
+        if (cniNumber) body.cniNumber = cniNumber;
+        if (profilePhoto) body.profilePhoto = profilePhoto;
+        if (cniPhoto) body.cniPhoto = cniPhoto;
         const data = await api('/users/me', { method: 'PATCH', body: body });
         APP.user = data.user;
         saveUser();

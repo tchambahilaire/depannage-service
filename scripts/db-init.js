@@ -87,6 +87,8 @@ async function applySchema() {
       ALTER TABLE users
         ADD COLUMN IF NOT EXISTS email VARCHAR(255) UNIQUE,
         ADD COLUMN IF NOT EXISTS cni_number VARCHAR(40),
+        ADD COLUMN IF NOT EXISTS profile_photo TEXT,
+        ADD COLUMN IF NOT EXISTS cni_photo TEXT,
         ADD COLUMN IF NOT EXISTS neighborhood VARCHAR(120),
         ADD COLUMN IF NOT EXISTS verified BOOLEAN NOT NULL DEFAULT FALSE,
         ADD COLUMN IF NOT EXISTS latitude DOUBLE PRECISION,

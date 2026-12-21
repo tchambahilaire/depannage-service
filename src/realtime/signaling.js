@@ -142,7 +142,7 @@ function attachSignaling(server, { db } = {}) {
 
       if (ticket) {
         // Ticket à usage unique émis après authentification complète.
-        userId = consumeTicket(ticket);
+        userId = await consumeTicket(ticket);
         if (!userId) throw new Error('ticket invalide');
       } else if (token) {
         const payload = verifyToken(token);
@@ -212,6 +212,34 @@ function attachSignaling(server, { db } = {}) {
             const body = (msg.message && msg.message.body) ? String(msg.message.body).slice(0, 120) : 'Nouveau message';
             sendPushToUser(db, to, { title: 'Nouveau message', body, url: '/' }).catch(() => {});
           }
+        }
+        return;
+      }
+
+      // Indicateur "en train d'écrire"
+      if (type === 'chat:typing') {
+        const to = msg.to;
+        if (isUuid(to) && to !== userId) {
+          sendToUser(to, { type: 'chat:typing', from: userId, typing: !!msg.typing });
+        }
+        return;
+      }
+
+      // Suivi GPS temps réel d'une intervention (relayé au destinataire concerné)
+      if (type === 'intervention:track') {
+        const to = msg.to;
+        const lat = Number(msg.latitude);
+        const lng = Number(msg.longitude);
+        if (isUuid(to) && to !== userId && Number.isFinite(lat) && Number.isFinite(lng) && lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180) {
+          sendToUser(to, {
+            type: 'intervention:track',
+            from: userId,
+            interventionId: isUuid(msg.interventionId) ? msg.interventionId : null,
+            latitude: lat,
+            longitude: lng,
+            etaMinutes: Number.isFinite(Number(msg.etaMinutes)) ? Number(msg.etaMinutes) : null,
+            ts: Date.now(),
+          });
         }
         return;
       }

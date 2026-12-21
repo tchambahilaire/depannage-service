@@ -7,7 +7,7 @@
   "scripts": {
     "prestart": "node scripts/migrate.js",
     "start": "node index.js",
-    "dev": "nodemon index.js",
+    "dev": "nodemon",
     "db:init": "node scripts/db-init.js",
     "db:migrate": "node scripts/migrate.js",
     "db:install": "bash scripts/db-install.sh",
@@ -16,7 +16,12 @@
     "lint": "node scripts/check.js",
     "lint:eslint": "eslint src scripts test api index.js eslint.config.js",
     "test": "node --test test/*.test.js",
-    "test:db": "node --test test/db.integration.test.js"
+    "test:db": "node --test test/db.integration.test.js",
+    "db:up": "docker compose up -d postgres",
+    "db:down": "docker compose stop postgres",
+    "db:reset": "docker compose down -v",
+    "db:backup": "bash scripts/db-backup.sh",
+    "dev:all": "bash scripts/dev-all.sh"
   },
   "engines": {
     "node": ">=20 <24"

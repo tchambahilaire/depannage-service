@@ -15,13 +15,16 @@ exports.list = (db) => asyncHandler(async (req, res) => {
     const peer = req.query.with;
     if (!isUuid(peer)) throw new HttpError(400, 'Destinataire invalide.');
 
+    const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 200, 1), 500);
+    const offset = Math.max(parseInt(req.query.offset, 10) || 0, 0);
+
     const result = await db.query(
         `${WITH_NAMES}
           WHERE (m.sender_id = $1 AND m.receiver_id = $2)
              OR (m.sender_id = $2 AND m.receiver_id = $1)
           ORDER BY m.created_at DESC, m.id DESC
-          LIMIT 200`,
-        [req.user.id, peer]
+          LIMIT $3 OFFSET $4`,
+        [req.user.id, peer, limit, offset]
     );
 
     await db.query(
@@ -32,7 +35,11 @@ exports.list = (db) => asyncHandler(async (req, res) => {
     );
 
     // Les 200 derniers messages, replacés en ordre chronologique.
-    res.json({ success: true, messages: result.rows.map(mapMessage).reverse() });
+    res.json({
+        success: true,
+        messages: result.rows.map(mapMessage).reverse(),
+        pagination: { limit, offset, count: result.rows.length },
+    });
 });
 
 exports.send = (db) => asyncHandler(async (req, res) => {

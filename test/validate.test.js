@@ -21,12 +21,30 @@ test('validateRegister normalise le téléphone et applique les valeurs par déf
         name: 'Awa Ndiaye',
         password: 'motdepasse',
         role: 'mechanic',
+        cniNumber: '1234567890123',
+        profilePhoto: 'data:image/png;base64,iVBORw0KGgo=',
+        cniPhoto: 'data:image/jpeg;base64,/9j/4AAQSkZJRg==',
     });
 
     assert.equal(data.phone, '771234567');
     assert.equal(data.email, 'awa@example.com');
     assert.equal(data.basePrice, 5000);
     assert.equal(data.role, 'mechanic');
+    assert.equal(data.cniNumber, '1234567890123');
+});
+
+test('validateRegister exige CNI et photos pour chauffeur/mécanicien', () => {
+    assert.throws(
+        () => validateRegister({ phone: '771234567', email: 'awa@example.com', name: 'Awa', password: 'motdepasse' }),
+        /CNI/
+    );
+    assert.throws(
+        () => validateRegister({
+            phone: '771234567', email: 'awa@example.com', name: 'Awa', password: 'motdepasse',
+            cniNumber: '1234567890123', cniPhoto: 'data:image/png;base64,iVBORw0KGgo=',
+        }),
+        /photo de profil/i
+    );
 });
 
 test('validateRegister refuse un mot de passe trop court', () => {

@@ -36,8 +36,8 @@ exports.register = (db) => asyncHandler(async (req, res) => {
     try {
         result = await db.query(
             `INSERT INTO users
-                (id, phone, email, password, name, role, workshop_name, base_price, neighborhood, cni_number)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+                (id, phone, email, password, name, role, workshop_name, base_price, neighborhood, cni_number, profile_photo, cni_photo)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
              RETURNING *`,
             [
                 id,
@@ -50,6 +50,8 @@ exports.register = (db) => asyncHandler(async (req, res) => {
                 data.basePrice,
                 data.neighborhood,
                 data.cniNumber,
+                data.profilePhoto,
+                data.cniPhoto,
             ]
         );
     } catch (error) {
@@ -64,6 +66,7 @@ exports.register = (db) => asyncHandler(async (req, res) => {
     }
 
     const user = result.rows[0];
+    let mailConfirmationSent = false;
     if (user.email) {
         try {
             const vToken = crypto.randomBytes(32).toString('hex');
@@ -73,9 +76,13 @@ exports.register = (db) => asyncHandler(async (req, res) => {
                 `UPDATE users SET email_verification_token_hash=$1, email_verification_expires_at=$2, email_verified=FALSE WHERE id=$3`,
                 [vHash, vExp, user.id]
             );
-            // Envoi en arrière-plan : SMTP lent/en panne ne bloque pas l'inscription.
-            sendVerificationEmail(user.email, user.name, vToken)
-                .catch((e) => log('error', 'envoi mail vérification échoué', { error: e.message }));
+            // Confirmation d'inscription : on attend le résultat SMTP pour le
+            // signaler au client, sans faire échouer la création du compte.
+            const sent = await sendVerificationEmail(user.email, user.name, vToken);
+            mailConfirmationSent = sent && sent.sent === true;
+            if (!mailConfirmationSent) {
+                log('error', 'envoi mail vérification échoué', { reason: sent && sent.reason });
+            }
         } catch (e) {
             log('error', 'envoi mail vérification échoué', { error: e.message });
         }
@@ -83,7 +90,13 @@ exports.register = (db) => asyncHandler(async (req, res) => {
             .catch((e) => log('error', 'envoi mail bienvenue échoué', { error: e.message }));
     }
     const refreshToken = await issueRefreshToken(db, user.id);
-    res.status(201).json({ success: true, token: signToken(user), refreshToken, user: mapUser(user) });
+    res.status(201).json({
+        success: true,
+        token: signToken(user),
+        refreshToken,
+        user: mapUser(user),
+        mailConfirmationSent,
+    });
 });
 
 exports.login = (db) => asyncHandler(async (req, res) => {
@@ -150,7 +163,7 @@ exports.logout = (db) => asyncHandler(async (req, res) => {
 
 // Ticket WebSocket à usage unique (60 s), consommé par la signaling.
 exports.wsTicket = (db) => asyncHandler(async (req, res) => {
-    const ticket = issueTicket(req.user.id);
+    const ticket = await issueTicket(req.user.id);
     res.json({ success: true, ticket, expiresIn: 60 });
 });
 

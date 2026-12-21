@@ -1,0 +1,6 @@
+{
+  "watch": ["src", "api", "index.js", ".env", ".env.example"],
+  "ext": "js,mjs,json",
+  "ignore": ["node_modules", ".git", "test", "db", "public"],
+  "exec": "node --disable-warning=ExperimentalWarning index.js"
+}
