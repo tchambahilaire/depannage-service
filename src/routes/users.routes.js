@@ -7,6 +7,7 @@ module.exports = (db) => {
 
     // Profil de l'utilisateur connecté
     router.get('/me', authenticate(db), userController.me(db));
+    router.get('/me/export', authenticate(db), userController.exportMe(db));
 
     // Récupérer son propre profil complet (tous les champs)
     router.patch('/me', authenticate(db), userController.updateMe(db));

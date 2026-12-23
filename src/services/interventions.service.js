@@ -177,15 +177,15 @@ async function notifyNearbyMechanics(db, intervention, candidates) {
 
 function buildTimeline(row) {
     const events = [];
-    const add = (at, type, label) => {
-        if (at) events.push({ at, type, label });
+    const add = (at, type, label, extra = undefined) => {
+        if (at) events.push({ at, type, label, ...(extra ? { meta: extra } : {}) });
     };
     add(row.created_at, 'created', 'Demande créée');
     add(row.quoted_at, 'quoted', 'Devis proposé');
     add(row.accepted_at, 'accepted', 'Intervention acceptée');
     add(row.en_route_at, 'en_route', 'Mécanicien en route');
     add(row.completed_at, 'completed', 'Intervention terminée');
-    add(row.cancelled_at, 'cancelled', 'Intervention annulée');
+    add(row.cancelled_at, 'cancelled', 'Intervention annulée', row.cancel_reason ? { reason: row.cancel_reason } : undefined);
     return events.sort((a, b) => new Date(a.at) - new Date(b.at));
 }
 

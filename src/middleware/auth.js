@@ -32,7 +32,7 @@ function authenticate(db) {
         let row;
         try {
             const result = await db.query(
-                'SELECT id, role, phone, token_version FROM users WHERE id = $1 LIMIT 1',
+                'SELECT id, role, phone, email, email_verified, token_version FROM users WHERE id = $1 LIMIT 1',
                 [payload.sub]
             );
             row = result.rows[0];
@@ -54,6 +54,8 @@ function authenticate(db) {
             id: row.id,
             role: row.role,
             phone: row.phone,
+            email: row.email || null,
+            emailVerified: row.email_verified === true,
             tokenVersion: dbVersion,
         };
         return next();

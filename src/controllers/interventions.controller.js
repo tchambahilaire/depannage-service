@@ -33,6 +33,9 @@ exports.create = (db) => asyncHandler(async (req, res) => {
     if (req.user.role !== 'driver' && req.user.role !== 'admin') {
         throw new HttpError(403, 'Seul un chauffeur peut créer une intervention.');
     }
+    if (req.user.role !== 'admin' && req.user.email && req.user.emailVerified !== true) {
+        throw new HttpError(403, 'Veuillez confirmer votre adresse e-mail avant de créer une demande.');
+    }
 
     const data = validateIntervention(req.body);
     const idempotencyKey = getIdempotencyKey(req);
@@ -184,6 +187,9 @@ exports.accept = (db) => asyncHandler(async (req, res) => {
     if (req.user.role !== 'mechanic') {
         throw new HttpError(403, 'Seul un mécanicien peut accepter une intervention.');
     }
+    if (req.user.email && req.user.emailVerified !== true) {
+        throw new HttpError(403, 'Veuillez confirmer votre adresse e-mail avant d\'accepter une intervention.');
+    }
 
     const mechanic = await db.query('SELECT verified, is_available FROM users WHERE id = $1 LIMIT 1', [req.user.id]);
     if (!mechanic.rows[0] || mechanic.rows[0].verified !== true) {
@@ -238,7 +244,7 @@ exports.accept = (db) => asyncHandler(async (req, res) => {
 });
 
 exports.updateStatus = (db) => asyncHandler(async (req, res) => {
-    const { status, finalPrice } = validateStatusUpdate(req.body);
+    const { status, finalPrice, cancelReason } = validateStatusUpdate(req.body);
     const current = await findIntervention(db, req.params.id);
 
     if (!current) throw new HttpError(404, 'Intervention introuvable.');
@@ -272,10 +278,12 @@ exports.updateStatus = (db) => asyncHandler(async (req, res) => {
                 SET status = $1,
                     final_price = CASE WHEN $1 = 'completed'
                         THEN COALESCE($3, quoted_price, final_price) ELSE final_price END,
+                    cancel_reason = CASE WHEN $1 = 'cancelled' THEN COALESCE($5, cancel_reason) ELSE cancel_reason END,
+                    cancelled_by = CASE WHEN $1 = 'cancelled' THEN COALESCE($6::uuid, cancelled_by) ELSE cancelled_by END,
                     ${timestampColumn} = COALESCE(${timestampColumn}, NOW()), updated_at = NOW()
               WHERE id = $2 AND status = $4
               RETURNING id`,
-            [status, current.id, finalPrice, current.status]
+            [status, current.id, finalPrice, current.status, cancelReason || null, req.user.id]
         );
         if (!updated.rows[0]) {
             throw new HttpError(409, 'Statut déjà modifié par une autre requête.');

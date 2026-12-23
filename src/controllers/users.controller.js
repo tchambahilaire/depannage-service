@@ -10,10 +10,11 @@ const {
 const { mapUser, mapMechanic } = require('../utils/serializers');
 const { audit } = require('../utils/audit');
 const { sendMechanicValidationEmail, sendVerificationEmail } = require('../utils/mailer');
+const { saveDataUrlPhoto } = require('../utils/uploads');
 
 exports.me = (db) => asyncHandler(async (req, res) => {
     const result = await db.query(
-        `SELECT id, phone, email, name, role, workshop_name, base_price, neighborhood, cni_number, profile_photo, cni_photo, verified, rating, is_available, latitude, longitude, last_location_at, last_seen_at, total_jobs, total_money, created_at, updated_at FROM users WHERE id = $1`,
+        `SELECT id, phone, email, name, role, workshop_name, base_price, neighborhood, cni_number, profile_photo, cni_photo, verified, rating, is_available, latitude, longitude, last_location_at, last_seen_at, total_jobs, total_money, specialties, service_radius_km, bio, availability_note, created_at, updated_at FROM users WHERE id = $1`,
         [req.user.id]
     );
 
@@ -62,6 +63,10 @@ exports.listMechanics = (db) => asyncHandler(async (req, res) => {
                 u.longitude,
                 u.last_location_at,
                 u.last_seen_at,
+                u.specialties,
+                u.service_radius_km,
+                u.bio,
+                u.availability_note,
                 COALESCE(
                     (SELECT ROUND(AVG(r.rating)::numeric, 1) FROM reviews r WHERE r.mechanic_id = u.id),
                     u.rating
@@ -77,7 +82,10 @@ exports.listMechanics = (db) => asyncHandler(async (req, res) => {
         params
     );
 
-    const mechanics = result.rows.map((row) => {
+    const specialty = typeof req.query.specialty === 'string' ? req.query.specialty.trim().toLowerCase() : '';
+    const maxDistanceKm = Number(req.query.maxDistanceKm);
+
+    let mechanics = result.rows.map((row) => {
         const mechanic = mapMechanic(row);
         delete mechanic.phone;
         delete mechanic.latitude;
@@ -88,6 +96,19 @@ exports.listMechanics = (db) => asyncHandler(async (req, res) => {
             mechanic.etaMinutes = Math.round((distanceKm / 35) * 60);
         }
         return mechanic;
+    });
+
+    if (specialty) {
+        mechanics = mechanics.filter((m) => (m.specialties || '').toLowerCase().includes(specialty));
+    }
+    if (Number.isFinite(maxDistanceKm) && maxDistanceKm > 0) {
+        mechanics = mechanics.filter((m) => m.distanceKm === undefined || m.distanceKm <= maxDistanceKm);
+    }
+    // Respecte le rayon d'intervention déclaré par le mécanicien (quand la distance est connue).
+    mechanics = mechanics.filter((m) => {
+        if (!Number.isFinite(m.serviceRadiusKm) || m.serviceRadiusKm <= 0) return true;
+        if (m.distanceKm === undefined) return true;
+        return m.distanceKm <= m.serviceRadiusKm;
     });
 
     res.json({
@@ -127,7 +148,7 @@ exports.getContact = (db) => asyncHandler(async (req, res) => {
 
 exports.getUserById = (db) => asyncHandler(async (req, res) => {
     // Autorisation : admin ou propriétaire du profil
-    const targetUser = await db.query('SELECT id, phone, email, name, role, workshop_name, base_price, neighborhood, cni_number, profile_photo, cni_photo, verified, rating, is_available, latitude, longitude, last_location_at, last_seen_at, total_jobs, total_money, created_at, updated_at FROM users WHERE id = $1', [req.params.id]);
+    const targetUser = await db.query('SELECT id, phone, email, name, role, workshop_name, base_price, neighborhood, cni_number, profile_photo, cni_photo, verified, rating, is_available, latitude, longitude, last_location_at, last_seen_at, total_jobs, total_money, specialties, service_radius_km, bio, availability_note, created_at, updated_at FROM users WHERE id = $1', [req.params.id]);
 
     if (!targetUser.rows[0]) throw new HttpError(404, 'Utilisateur introuvable.');
 
@@ -169,7 +190,7 @@ exports.listUsers = (db) => asyncHandler(async (req, res) => {
     params.push(limit);
 
     const result = await db.query(
-        `SELECT id, phone, email, name, role, workshop_name, base_price, neighborhood, verified, rating, is_available, latitude, longitude, last_location_at, last_seen_at, total_jobs, total_money, created_at, updated_at FROM users ${where}`,
+        `SELECT id, phone, email, name, role, workshop_name, base_price, neighborhood, verified, rating, is_available, latitude, longitude, last_location_at, last_seen_at, total_jobs, total_money, specialties, service_radius_km, bio, availability_note, created_at, updated_at FROM users ${where}`,
         params
     );
 
@@ -207,6 +228,9 @@ exports.updateMe = (db) => asyncHandler(async (req, res) => {
         values.push(value);
     };
 
+    if (data.profilePhoto !== undefined) data.profilePhoto = saveDataUrlPhoto(data.profilePhoto, 'profile');
+    if (data.cniPhoto !== undefined) data.cniPhoto = saveDataUrlPhoto(data.cniPhoto, 'cni');
+
     if (data.name !== undefined) push('name', data.name);
     if (data.email !== undefined) push('email', data.email);
     // Nouvelle adresse = à re-vérifier avant tout usage sensible.
@@ -218,6 +242,10 @@ exports.updateMe = (db) => asyncHandler(async (req, res) => {
     if (data.cniPhoto !== undefined) push('cni_photo', data.cniPhoto);
     if (data.basePrice !== undefined) push('base_price', data.basePrice);
     if (data.isAvailable !== undefined) push('is_available', data.isAvailable);
+    if (data.specialties !== undefined) push('specialties', data.specialties);
+    if (data.serviceRadiusKm !== undefined) push('service_radius_km', data.serviceRadiusKm);
+    if (data.bio !== undefined) push('bio', data.bio);
+    if (data.availabilityNote !== undefined) push('availability_note', data.availabilityNote);
 
     // Mise à jour du champ verified n'est PAS autorisé depuis le frontend
     // Il est géré uniquement par l'administration via db:init ou API admin
@@ -300,6 +328,7 @@ exports.setVerification = (db) => asyncHandler(async (req, res) => {
     if (typeof req.body.verified !== 'boolean') {
         throw new HttpError(400, 'verified doit être un booléen.');
     }
+    const note = typeof req.body.note === 'string' ? req.body.note.trim().slice(0, 500) : null;
 
     const beforeResult = await db.query(
         `SELECT id, email, name, verified FROM users WHERE id = $1 AND role = 'mechanic' LIMIT 1`,
@@ -310,10 +339,10 @@ exports.setVerification = (db) => asyncHandler(async (req, res) => {
 
     const result = await db.query(
         `UPDATE users
-            SET verified = $1, updated_at = NOW()
-          WHERE id = $2 AND role = 'mechanic'
+            SET verified = $1, verification_note = $2, updated_at = NOW()
+          WHERE id = $3 AND role = 'mechanic'
           RETURNING *`,
-        [req.body.verified, req.params.id]
+        [req.body.verified, note || null, req.params.id]
     );
 
     if (!result.rows[0]) throw new HttpError(404, 'Mécanicien introuvable.');
@@ -364,6 +393,7 @@ exports.changePassword = (db) => asyncHandler(async (req, res) => {
         'UPDATE refresh_tokens SET revoked_at = NOW() WHERE user_id = $1 AND revoked_at IS NULL',
         [user.id]
     );
+    await audit(db, { actorId: user.id, action: 'auth.password_change', entityType: 'user', entityId: user.id, metadata: { ip: req.ip || null } });
 
     res.json({ success: true, message: 'Mot de passe modifié. Reconnectez-vous sur tous vos appareils.' });
 });
@@ -389,14 +419,44 @@ exports.deleteMe = (db) => asyncHandler(async (req, res) => {
     res.json({ success: true, message: 'Compte supprimé définitivement.' });
 });
 
+exports.exportMe = (db) => asyncHandler(async (req, res) => {
+    const userResult = await db.query(
+        `SELECT id, phone, email, name, role, workshop_name, base_price, neighborhood, cni_number, profile_photo, cni_photo, verified, rating, is_available, latitude, longitude, last_location_at, last_seen_at, total_jobs, total_money, email_verified, terms_accepted_at, privacy_accepted_at, specialties, service_radius_km, bio, availability_note, created_at, updated_at
+         FROM users WHERE id = $1`, [req.user.id]
+    );
+    const user = userResult.rows[0];
+    if (!user) throw new HttpError(404, 'Utilisateur introuvable.');
+    const [interventions, reviews, messages] = await Promise.all([
+        db.query('SELECT * FROM interventions WHERE driver_id = $1 OR mechanic_id = $1 ORDER BY created_at DESC LIMIT 500', [req.user.id]),
+        db.query('SELECT * FROM reviews WHERE author_id = $1 OR mechanic_id = $1 ORDER BY created_at DESC LIMIT 500', [req.user.id]),
+        db.query('SELECT id, sender_id, receiver_id, body, created_at, read_at FROM messages WHERE sender_id = $1 OR receiver_id = $1 ORDER BY created_at DESC LIMIT 1000', [req.user.id]),
+    ]);
+    await audit(db, { actorId: req.user.id, action: 'user.export', entityType: 'user', entityId: req.user.id, metadata: { ip: req.ip || null } });
+    res.json({
+        success: true,
+        exportedAt: new Date().toISOString(),
+        user: mapUser(user),
+        interventions: interventions.rows,
+        reviews: reviews.rows,
+        messages: messages.rows,
+    });
+});
+
 exports.stats = (db) => asyncHandler(async (req, res) => {
     const result = await db.query(`
         SELECT
             (SELECT COUNT(*)::int FROM users WHERE role = 'driver') AS drivers,
             (SELECT COUNT(*)::int FROM users WHERE role = 'mechanic') AS mechanics,
+            (SELECT COUNT(*)::int FROM users WHERE role = 'mechanic' AND verified = FALSE) AS mechanics_pending,
+            (SELECT COUNT(*)::int FROM users WHERE role = 'mechanic' AND is_available = TRUE AND verified = TRUE) AS mechanics_available,
             (SELECT COUNT(*)::int FROM users) AS users,
             (SELECT COUNT(*)::int FROM interventions) AS interventions,
+            (SELECT COUNT(*)::int FROM interventions WHERE status = 'pending') AS pending,
+            (SELECT COUNT(*)::int FROM interventions WHERE status = 'accepted') AS accepted,
+            (SELECT COUNT(*)::int FROM interventions WHERE status = 'en_route') AS en_route,
             (SELECT COUNT(*)::int FROM interventions WHERE status = 'completed') AS completed,
+            (SELECT COUNT(*)::int FROM interventions WHERE status = 'cancelled') AS cancelled,
+            (SELECT COUNT(*)::int FROM payments WHERE status = 'paid') AS payments_paid,
             (SELECT COALESCE(SUM(COALESCE(final_price, estimated_price)), 0)::int FROM interventions WHERE status = 'completed') AS revenue
     `);
 
@@ -409,8 +469,15 @@ exports.stats = (db) => asyncHandler(async (req, res) => {
         completed: Number(row.completed || 0),
     };
 
-    // Le revenu global est une donnée sensible : réservé à l'admin.
+    // Les détails opérationnels/financiers sont réservés à l'admin.
     if (req.user && req.user.role === 'admin') {
+        stats.mechanicsPending = Number(row.mechanics_pending || 0);
+        stats.mechanicsAvailable = Number(row.mechanics_available || 0);
+        stats.pending = Number(row.pending || 0);
+        stats.accepted = Number(row.accepted || 0);
+        stats.enRoute = Number(row.en_route || 0);
+        stats.cancelled = Number(row.cancelled || 0);
+        stats.paymentsPaid = Number(row.payments_paid || 0);
         stats.revenue = Number(row.revenue || 0);
     }
 

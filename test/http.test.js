@@ -28,9 +28,9 @@ const userRow = {
 const fakeDb = {
     async query(sql, params = []) {
         if (/^\s*SELECT 1/.test(sql)) return { rows: [{ ok: 1 }] };
-        if (/SELECT id, role, phone, token_version FROM users/.test(sql)) {
+        if (/SELECT id, role, phone,.*token_version FROM users/.test(sql)) {
             return params[0] === userRow.id
-                ? { rows: [{ id: userRow.id, role: userRow.role, phone: userRow.phone, token_version: 0 }] }
+                ? { rows: [{ id: userRow.id, role: userRow.role, phone: userRow.phone, email: userRow.email || null, email_verified: userRow.email_verified !== false, token_version: 0 }] }
                 : { rows: [] };
         }
         if (/FROM users WHERE phone = \$1/.test(sql)) {

@@ -19,11 +19,12 @@ test('validateRegister normalise le téléphone et applique les valeurs par déf
         phone: '77 123 45 67',
         email: 'awa@example.com',
         name: 'Awa Ndiaye',
-        password: 'motdepasse',
+        password: 'Motdepasse1',
         role: 'mechanic',
         cniNumber: '1234567890123',
         profilePhoto: 'data:image/png;base64,iVBORw0KGgo=',
         cniPhoto: 'data:image/jpeg;base64,/9j/4AAQSkZJRg==',
+        termsAccepted: true,
     });
 
     assert.equal(data.phone, '771234567');
@@ -35,12 +36,12 @@ test('validateRegister normalise le téléphone et applique les valeurs par déf
 
 test('validateRegister exige CNI et photos pour chauffeur/mécanicien', () => {
     assert.throws(
-        () => validateRegister({ phone: '771234567', email: 'awa@example.com', name: 'Awa', password: 'motdepasse' }),
+        () => validateRegister({ phone: '771234567', email: 'awa@example.com', name: 'Awa', password: 'Motdepasse1' }),
         /CNI/
     );
     assert.throws(
         () => validateRegister({
-            phone: '771234567', email: 'awa@example.com', name: 'Awa', password: 'motdepasse',
+            phone: '771234567', email: 'awa@example.com', name: 'Awa', password: 'Motdepasse1',
             cniNumber: '1234567890123', cniPhoto: 'data:image/png;base64,iVBORw0KGgo=',
         }),
         /photo de profil/i
@@ -56,7 +57,7 @@ test('validateRegister refuse un mot de passe trop court', () => {
 
 test('validateRegister refuse un téléphone invalide', () => {
     assert.throws(
-        () => validateRegister({ phone: 'abc', name: 'Awa', password: 'motdepasse' }),
+        () => validateRegister({ phone: 'abc', name: 'Awa', password: 'Motdepasse1' }),
         /téléphone invalide/i
     );
 });
@@ -97,11 +98,11 @@ test('validateLocation exige des coordonnées valides', () => {
 
 test('validateChangePassword exige un nouveau mot de passe d\'au moins 8 caractères', () => {
     assert.throws(
-        () => validateChangePassword({ currentPassword: 'ancienmotdepasse', newPassword: 'court' }),
+        () => validateChangePassword({ currentPassword: 'Ancienmot1', newPassword: 'court' }),
         /au moins 8/
     );
-    const data = validateChangePassword({ currentPassword: 'ancienmotdepasse', newPassword: 'nouveaumotdepasse' });
-    assert.equal(data.newPassword, 'nouveaumotdepasse');
+    const data = validateChangePassword({ currentPassword: 'Ancienmot1', newPassword: 'Nouveaumot2' });
+    assert.equal(data.newPassword, 'Nouveaumot2');
 });
 
 test('validateDeleteAccount exige le mot de passe', () => {

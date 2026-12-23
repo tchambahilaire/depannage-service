@@ -84,46 +84,50 @@ Sauvegarde : `npm run db:backup` (dump dans `backups/`).
 ## Démarrage
 
 ```bash
-npm run dev      # développement (nodemon, sortie minimale)
-npm run dev:all  # démarre la DB (docker ou portable) puis l'app
-npm start        # production
+npm run dev        # démarre la DB (docker ou portable) puis l'app en dev (nodemon)
+npm run dev:server # serveur seul (sans démarrer la DB)
+npm start          # production
 ```
+
+> Après un redémarrage de la machine, PostgreSQL n'est pas lancé automatiquement (sauf service système/docker actif). `npm run dev` le démarre pour vous. Si vous utilisez `npm run dev:server`, lancez d'abord la base (`npm run db:up` ou `npm run db:start`).
 
 - Application : http://localhost:5000
 - Santé API : http://localhost:5000/api/health
 
 ## Inscription (chauffeurs et mécaniciens)
 
-L'inscription d'un chauffeur ou d'un mécanicien exige désormais :
+L'inscription d'un chauffeur ou d'un mécanicien exige :
 
 - le **numéro CNI** ;
-- une **photo de profil** (JPEG/PNG/WEBP/GIF, 4 Mo max côté navigateur) ;
-- une **photo de la CNI** (mêmes formats).
+- une **photo de profil claire** (photo de la personne, JPEG/PNG/WEBP/GIF, 4 Mo max côté navigateur) ;
+- la **photo de la CNI** est optionnelle (utile pour vérification, mais non obligatoire pour les tests).
 
-Ces champs sont stockés dans la base (`users.profile_photo`, `users.cni_photo`, via la migration `004_user_photos.sql`) et peuvent être mis à jour depuis « Profil & sécurité ». Un e-mail de confirmation/vérification est envoyé à l'inscription ; l'API renvoie `mailConfirmationSent` pour indiquer si l'envoi SMTP a réussi. La configuration SMTP reste obligatoire pour recevoir cet e-mail (voir `.env.example`). Le changement de mot de passe est disponible depuis « Profil & sécurité » (`PATCH /api/users/me/password`).
+Les informations sont stockées dans la base (`users.cni_number`, `users.profile_photo`, `users.cni_photo`) et peuvent être mises à jour depuis « Profil & sécurité ». Un e-mail de confirmation/vérification est envoyé à l'inscription ; l'API renvoie `mailConfirmationSent` pour indiquer si l'envoi SMTP a réussi. Le changement de mot de passe est disponible depuis « Profil & sécurité » (`PATCH /api/users/me/password`).
 
-## Comptes de démonstration
+## Comptes et mise en ligne
 
-### Interface (mode démo localStorage)
+Le mode démo de l'interface a été désactivé : les utilisateurs doivent créer de vrais comptes (nom, téléphone, e-mail, CNI, photos).
 
-Les boutons de démonstration sur l'écran de connexion ouvrent des comptes locaux préchargés :
+### Créer le compte administrateur (recommandé)
 
-| Rôle | Téléphone | Mot de passe |
-| --- | --- | --- |
-| Chauffeur | `771234567` | `1234` |
-| Mécanicien | `770000000` | `1234` |
-| Admin | `772222222` | `1234` |
+Définissez dans `.env` puis lancez `npm run db:init` :
 
-### API / base de données (après `npm run db:init`)
+```env
+ADMIN_PHONE=7XXXXXXXX
+ADMIN_NAME=Administrateur
+ADMIN_EMAIL=admin@votredomaine.com
+ADMIN_PASSWORD=MotDePasseSolide123
+```
 
-| Rôle | Email | Téléphone | Mot de passe |
-| --- | --- | --- | --- |
-| Chauffeur | `chauffeur@demo.sn` | `771234567` | `1234` |
-| Mécanicien | `mecanicien@demo.sn` | `770000000` | `1234` |
-| Admin | `admin@demo.sn` | `772222222` | `1234` |
-| Mécanicien en attente | — | `690000004` | `123456` |
+### Comptes de test (optionnel, développement uniquement)
 
-> Le bouton **Admin** de l'interface démo permet de tester la validation des mécaniciens. En base, le compte `690000004` démarre non validé : connectez-vous en admin pour le valider.
+Pour créer des comptes de test locaux, lancez explicitement :
+
+```bash
+SEED_DEMO=1 npm run db:init
+```
+
+> N'utilisez pas `SEED_DEMO=1` en production (mots de passe publics).
 
 ## API (principales routes)
 

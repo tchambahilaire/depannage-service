@@ -50,9 +50,9 @@ const mechanicRow = {
 function makeDb() {
     return {
         async query(sql, params = []) {
-            if (/SELECT id, role, phone, token_version FROM users/.test(sql)) {
+            if (/SELECT id, role, phone,.*token_version FROM users/.test(sql)) {
                 return params[0] === user.id
-                    ? { rows: [{ id: user.id, role: user.role, phone: user.phone, token_version: 0 }] }
+                    ? { rows: [{ id: user.id, role: user.role, phone: user.phone, email: user.email || null, email_verified: user.email_verified !== false, token_version: 0 }] }
                     : { rows: [] };
             }
             if (/FROM refresh_tokens rt/.test(sql)) {

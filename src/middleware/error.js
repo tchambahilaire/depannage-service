@@ -8,10 +8,13 @@ function notFound(req, res) {
 function errorHandler(error, req, res, next) {
     if (res.headersSent) return next(error);
 
-    let status = error.status || 500;
+    let status = error.status || error.statusCode || 500;
     let message = error.message || 'Erreur serveur.';
 
-    if (error.code === '23505') {
+    if (error.type === 'entity.too.large' || status === 413) {
+        status = 413;
+        message = 'Corps de requête trop volumineux.';
+    } else if (error.code === '23505') {
         status = 409;
         message = 'Cette valeur existe déjà.';
     } else if (error.code === '23503') {
@@ -20,6 +23,9 @@ function errorHandler(error, req, res, next) {
     } else if (error.code === '22P02') {
         status = 400;
         message = 'Identifiant invalide.';
+    } else if (error.type === 'entity.parse.failed') {
+        status = 400;
+        message = 'JSON invalide.';
     }
 
     const payload = { success: false, message };

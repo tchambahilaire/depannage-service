@@ -26,18 +26,32 @@ function createApp({ db = pool } = {}) {
 
     app.use(securityHeaders);
     // En production sans CORS_ORIGIN explicite : pas de CORS (same-origin uniquement).
-    const corsOptions = env.isProduction && !process.env.CORS_ORIGIN
+    // Un wildcard explicite est aussi bloqué en production (risque d'ouverture involontaire).
+    const corsOrigin = (process.env.CORS_ORIGIN || '').trim();
+    const corsOptions = env.isProduction && (!corsOrigin || corsOrigin === '*')
         ? { origin: false }
-        : (env.corsOrigin === '*' ? {} : { origin: env.corsOrigin.split(',').map((item) => item.trim()) });
+        : (corsOrigin === '*' || !corsOrigin ? {} : { origin: corsOrigin.split(',').map((item) => item.trim()).filter(Boolean) });
+    if (env.isProduction && corsOrigin === '*') {
+        console.warn('[security] CORS_ORIGIN="*" ignoré en production (same-origin uniquement). Définissez une liste d\'origines explicite.');
+    }
     app.use(cors(corsOptions));
-    // Le corps brut est conservé pour vérifier la signature des webhooks
-    // de paiement (HMAC calculé sur les octets exacts reçus).
-    // Limite portée à 8 Mo pour accepter les photos d'inscription (base64).
+
+    // Corps JSON : limite stricte par défaut ; les routes qui acceptent des photos
+    // (inscription/profil) relèvent la limite localement (montées avant la limite globale).
+    const json8mb = express.json({ limit: '8mb', verify: (req, _res, buf) => { req.rawBody = Buffer.from(buf); } });
+    app.use('/api/auth/register', json8mb);
+    app.use('/api/users', json8mb);
     app.use(express.json({
-        limit: '8mb',
+        limit: '256kb',
         verify: (req, _res, buf) => { req.rawBody = Buffer.from(buf); },
     }));
-    app.use(express.urlencoded({ extended: false, limit: '8mb' }));
+    app.use(express.urlencoded({ extended: false, limit: '256kb' }));
+
+    // Réponses d'auth jamais mises en cache.
+    app.use('/api/auth', (req, res, next) => {
+        res.setHeader('Cache-Control', 'no-store');
+        next();
+    });
 
     // Limite les tentatives d'authentification (anti brute force).
     app.use('/api/auth', createRateLimiter({ windowMs: 15 * 60 * 1000, max: 60, name: 'auth', byIdentifier: true, message: 'Trop de tentatives de connexion, réessayez plus tard.' }));
@@ -72,16 +86,41 @@ function createApp({ db = pool } = {}) {
 
 const app = createApp();
 
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function waitForDatabase({ retries, delayMs }) {
+    let lastError;
+    for (let attempt = 1; attempt <= retries; attempt++) {
+        try {
+            await pool.query('SELECT 1');
+            return;
+        } catch (error) {
+            lastError = error;
+            if (attempt < retries) {
+                const msg = error && error.message ? error.message : String(error);
+                console.warn(`[db] Connexion impossible (tentative ${attempt}/${retries}) : ${msg}`);
+                await sleep(delayMs);
+            }
+        }
+    }
+    throw lastError;
+}
+
 async function start() {
+    const retries = env.isProduction ? 2 : 15;
+    const delayMs = env.isProduction ? 2000 : 2000;
     try {
-        await pool.query('SELECT 1');
+        await waitForDatabase({ retries, delayMs });
+        console.log('[db] Connexion PostgreSQL OK.');
     } catch (error) {
+        const msg = error && error.message ? error.message : String(error);
         if (env.isProduction) {
-            console.error('Base de données indisponible au démarrage (production) : arrêt -', error.message);
+            console.error('Base de données indisponible au démarrage (production) : arrêt -', msg);
             process.exit(1);
         }
-        console.warn('Base de données indisponible au démarrage :', error.message);
-        console.warn('Démarrez PostgreSQL puis relancez (ex: npm run db:up && npm run db:init, ou npm run dev:all).');
+        console.warn('Base de données indisponible au démarrage :', msg);
+        console.warn('Lancez "npm run dev" (démarre la DB automatiquement) ou démarrez PostgreSQL manuellement (npm run db:up / npm run db:start) puis relancez.');
+        console.warn('Le serveur démarre quand même (mode dev) : les requêtes API échoueront tant que la base n\'est pas disponible.');
     }
 
     if (env.isProduction && process.env.LOGIN_MAIL_ENABLED !== 'false' && !isMailConfigured()) {

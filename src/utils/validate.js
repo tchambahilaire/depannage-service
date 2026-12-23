@@ -80,7 +80,8 @@ function normalizePhoto(value, field, { required = false } = {}) {
     const photo = value.trim();
     const isDataUrl = /^data:image\/(?:jpeg|jpg|png|webp|gif);base64,[A-Za-z0-9+/=\s]+$/.test(photo);
     const isHttpUrl = /^https?:\/\/[^\s]+$/i.test(photo) && photo.length <= 2000;
-    if (!isDataUrl && !isHttpUrl) fail(`${field} doit être une image (JPEG, PNG, WEBP ou GIF).`);
+    const isLocalUpload = /^\/uploads\/[a-zA-Z0-9._-]+$/.test(photo);
+    if (!isDataUrl && !isHttpUrl && !isLocalUpload) fail(`${field} doit être une image (JPEG, PNG, WEBP ou GIF).`);
     if (photo.length > 5 * 1024 * 1024) fail(`${field} ne doit pas dépasser 5 Mo.`);
     return photo;
 }
@@ -94,6 +95,14 @@ function optionalNumber(value, field, { min = 0, max = Number.MAX_SAFE_INTEGER }
     return parsed;
 }
 
+function validatePassword(value, field = 'Le mot de passe') {
+    const password = requireString(value, field, { min: 8, max: 72 });
+    if (!/[A-Za-z]/.test(password) || !/\d/.test(password)) {
+        fail(`${field} doit contenir au moins 8 caractères, dont une lettre et un chiffre.`);
+    }
+    return password;
+}
+
 function validateRegister(body = {}) {
     const phone = normalizePhone(body.phone);
     if (!body.email || (typeof body.email === 'string' && !body.email.trim())) {
@@ -101,14 +110,17 @@ function validateRegister(body = {}) {
     }
     const email = normalizeEmail(body.email);
     const name = requireString(body.name, 'Le nom', { min: 2, max: 120 });
-    const password = requireString(body.password, 'Le mot de passe', { min: 8, max: 72 });
+    const password = validatePassword(body.password, 'Le mot de passe');
     const role = body.role || 'driver';
     if (!['driver', 'mechanic'].includes(role)) fail('Le rôle doit être driver ou mechanic.');
 
     // Identité obligatoire pour les chauffeurs et mécaniciens.
     const cniNumber = requireString(body.cniNumber, 'Le numéro CNI', { min: 5, max: 40 });
-    const profilePhoto = normalizePhoto(body.profilePhoto, 'La photo de profil', { required: true });
-    const cniPhoto = normalizePhoto(body.cniPhoto, 'La photo de la CNI', { required: true });
+    const profilePhoto = normalizePhoto(body.profilePhoto, 'La photo de profil (photo claire de vous)', { required: true });
+    const cniPhoto = normalizePhoto(body.cniPhoto, 'La photo de la CNI', { required: false });
+    if (body.termsAccepted !== true) {
+        fail("Vous devez accepter les Conditions d'utilisation et la Politique de confidentialité.");
+    }
 
     return {
         phone,
@@ -121,7 +133,12 @@ function validateRegister(body = {}) {
         cniNumber,
         profilePhoto,
         cniPhoto,
+        termsAccepted: true,
         basePrice: optionalNumber(body.basePrice, 'Le prix de base', { min: 0, max: 10_000_000 }) || 5000,
+        specialties: optionalString(body.specialties, 'Les spécialités', 300),
+        serviceRadiusKm: optionalNumber(body.serviceRadiusKm, "Le rayon d'intervention (km)", { min: 1, max: 500 }),
+        bio: optionalString(body.bio, 'La bio', 1000),
+        availabilityNote: optionalString(body.availabilityNote, "La note de disponibilité", 255),
     };
 }
 
@@ -174,6 +191,10 @@ function validateProfileUpdate(body = {}) {
         if (typeof body.isAvailable !== 'boolean') fail('isAvailable doit être un booléen.');
         data.isAvailable = body.isAvailable;
     }
+    if (body.specialties !== undefined) data.specialties = optionalString(body.specialties, 'Les spécialités', 300);
+    if (body.serviceRadiusKm !== undefined) data.serviceRadiusKm = optionalNumber(body.serviceRadiusKm, "Le rayon d'intervention (km)", { min: 1, max: 500 });
+    if (body.bio !== undefined) data.bio = optionalString(body.bio, 'La bio', 1000);
+    if (body.availabilityNote !== undefined) data.availabilityNote = optionalString(body.availabilityNote, "La note de disponibilité", 255);
     if (!Object.keys(data).length) fail('Aucune donnée à mettre à jour.');
     return data;
 }
@@ -193,6 +214,10 @@ function validateIntervention(body = {}) {
 function validateStatusUpdate(body = {}) {
     const status = body.status;
     if (!STATUSES.includes(status)) fail('Statut invalide.');
+    const cancelReason = optionalString(body.cancelReason ?? body.reason, "Le motif d'annulation", 500);
+    if (status === 'cancelled' && body.cancelReason !== undefined && !cancelReason) {
+        fail("Le motif d'annulation est invalide.");
+    }
     return {
         status,
         // Prix final confirmé à la clôture (optionnel, positif ou nul).
@@ -201,6 +226,7 @@ function validateStatusUpdate(body = {}) {
             'Le prix final',
             { min: 0, max: 10_000_000 }
         ),
+        cancelReason,
     };
 }
 
@@ -231,14 +257,14 @@ function validateForgotPassword(body = {}) {
 function validateResetPassword(body = {}) {
     return {
         token: requireString(body.token, 'Le token', { min: 20, max: 200 }),
-        password: requireString(body.password, 'Le mot de passe', { min: 8, max: 72 }),
+        password: validatePassword(body.password, 'Le mot de passe'),
     };
 }
 
 function validateChangePassword(body = {}) {
     return {
         currentPassword: requireString(body.currentPassword, 'Le mot de passe actuel', { min: 1, max: 72 }),
-        newPassword: requireString(body.newPassword, 'Le nouveau mot de passe', { min: 8, max: 72 }),
+        newPassword: validatePassword(body.newPassword, 'Le nouveau mot de passe'),
     };
 }
 

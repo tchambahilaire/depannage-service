@@ -103,9 +103,16 @@ async function applySchema() {
         ADD COLUMN IF NOT EXISTS email_verification_expires_at TIMESTAMPTZ,
         ADD COLUMN IF NOT EXISTS last_seen_at TIMESTAMPTZ,
         ADD COLUMN IF NOT EXISTS token_version INTEGER NOT NULL DEFAULT 0,
+        ADD COLUMN IF NOT EXISTS failed_login_attempts INTEGER NOT NULL DEFAULT 0,
+        ADD COLUMN IF NOT EXISTS locked_until TIMESTAMPTZ,
+        ADD COLUMN IF NOT EXISTS terms_accepted_at TIMESTAMPTZ,
+        ADD COLUMN IF NOT EXISTS privacy_accepted_at TIMESTAMPTZ,
+        ADD COLUMN IF NOT EXISTS verification_note TEXT,
         ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     `);
     await client.query('ALTER TABLE interventions ADD COLUMN IF NOT EXISTS final_price INTEGER');
+    await client.query('ALTER TABLE interventions ADD COLUMN IF NOT EXISTS cancel_reason TEXT');
+    await client.query('ALTER TABLE interventions ADD COLUMN IF NOT EXISTS cancelled_by UUID REFERENCES users(id) ON DELETE SET NULL');
 
     console.log('✅ Table "users" alignée sur le schéma');
   } finally {
@@ -113,51 +120,41 @@ async function applySchema() {
   }
 }
 
+// Aucun compte de démonstration n'est créé automatiquement.
 async function seedDemoData() {
+}
+
+async function bootstrapAdmin() {
+  const phone = (process.env.ADMIN_PHONE || '').replace(/\D/g, '');
+  const password = process.env.ADMIN_PASSWORD || '';
+  const name = process.env.ADMIN_NAME || 'Administrateur';
+  const email = (process.env.ADMIN_EMAIL || '').trim().toLowerCase() || null;
+  if (!phone || !password) return false;
+  if (password.length < 8) {
+    console.warn('⚠️  ADMIN_PASSWORD ignoré (8 caractères minimum).');
+    return false;
+  }
+
   const client = new Client(DB);
   await client.connect();
-
   try {
-    const passwordHash = await bcrypt.hash('1234', 10);
-    const users = [
-      ['771234567', '1234', 'Chauffeur Démo', 'driver', null, 0, 'Mvog-Mbi', true, 5.0, 0, 0, null, null],
-      ['770000000', '1234', 'Mécanicien Démo', 'mechanic', 'Garage Démo', 5000, 'Centre-ville', true, 5.0, 0, 0, 3.8680, 11.5211],
-      ['772222222', '1234', 'Admin Démo', 'admin', null, 0, 'Yaoundé', true, 5.0, 0, 0, null, null],
-      ['690000001', '123456', 'Mécanicien Pro', 'mechanic', 'Garage Central', 5000, 'Centre-ville', true, 4.9, 12, 150000, 3.8667, 11.5167],
-      ['690000002', '123456', 'Express Dépannage', 'mechanic', 'Auto Secours', 7000, 'Bastos', true, 4.8, 8, 96000, 3.8950, 11.5120],
-      ['690000003', '123456', 'Expert Auto', 'mechanic', 'Méca Plus', 10000, 'Biyem-Assi', true, 5.0, 20, 320000, 3.8350, 11.4850],
-      ['690000004', '123456', 'Mécanicien en attente', 'mechanic', 'Garage Nouveau', 6000, 'Ekounou', false, 5.0, 0, 0, 3.8480, 11.5400],
-      ['690000010', '123456', 'Chauffeur Test', 'driver', null, 0, 'Mvog-Mbi', true, 5.0, 0, 0, null, null],
-    ];
-
-    for (const [phone, password, name, role, workshopName, basePrice, neighborhood, verified, rating, totalJobs, totalMoney, latitude, longitude] of users) {
+    const passwordHash = await bcrypt.hash(password, 10);
+    const existing = await client.query('SELECT id FROM users WHERE phone = $1 LIMIT 1', [phone]);
+    if (existing.rowCount) {
       await client.query(
-        `INSERT INTO users
-            (phone, password, name, role, workshop_name, base_price, neighborhood, verified, rating, total_jobs, total_money, latitude, longitude)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
-         ON CONFLICT (phone) DO UPDATE SET
-            password = EXCLUDED.password,
-            name = EXCLUDED.name,
-            role = EXCLUDED.role,
-            workshop_name = EXCLUDED.workshop_name,
-            base_price = EXCLUDED.base_price,
-            neighborhood = EXCLUDED.neighborhood,
-            verified = EXCLUDED.verified,
-            rating = EXCLUDED.rating,
-            total_jobs = EXCLUDED.total_jobs,
-            total_money = EXCLUDED.total_money,
-            latitude = EXCLUDED.latitude,
-            longitude = EXCLUDED.longitude,
-            updated_at = NOW()`,
-        [phone, passwordHash, name, role, workshopName, basePrice, neighborhood, verified, rating, totalJobs, totalMoney, latitude, longitude]
+        `UPDATE users SET password = $1, name = $2, role = 'admin', verified = TRUE, email_verified = TRUE, email = COALESCE($3, email), updated_at = NOW() WHERE phone = $4`,
+        [passwordHash, name, email, phone]
       );
+      console.log(`✅ Compte admin mis à jour (${phone})`);
+    } else {
+      await client.query(
+        `INSERT INTO users (phone, password, name, role, verified, email, email_verified)
+         VALUES ($1, $2, $3, 'admin', TRUE, $4, TRUE)`,
+        [phone, passwordHash, name, email]
+      );
+      console.log(`✅ Compte admin créé (${phone})`);
     }
-    await client.query(`UPDATE users SET email_verified = TRUE WHERE phone IN ('771234567','770000000','772222222','690000001','690000002','690000003','690000004','690000010')`);
-    console.log('✅ Comptes de démonstration prêts (mot de passe : 1234)');
-    console.log('   Chauffeur    : 771234567');
-    console.log('   Mécaniciens  : 770000000, 690000001, 690000002, 690000003');
-    console.log('   En attente   : 690000004 (à valider depuis l’admin)');
-    console.log('   Administrateur : 772222222');
+    return true;
   } finally {
     await client.end();
   }
@@ -170,14 +167,15 @@ async function seedDemoData() {
     await ensureRoleAndDatabase();
   }
   await applySchema();
-  // Jamais de comptes démo en production (mots de passe publics) sauf
-  // opt-in explicite SEED_DEMO=1. En développement, SEED_DEMO=0 désactive.
-  const shouldSeed = process.env.SEED_DEMO === '1'
-    || (process.env.NODE_ENV !== 'production' && process.env.SEED_DEMO !== '0');
-  if (shouldSeed) {
-    await seedDemoData();
-  } else {
-    console.log('ℹ️  Seed démo ignoré (production ou SEED_DEMO=0). Pour le forcer : SEED_DEMO=1 npm run db:init');
+
+  const adminCreated = await bootstrapAdmin().catch((err) => {
+    console.warn('⚠️  Bootstrap admin ignoré :', err.message);
+    return false;
+  });
+
+  console.log('ℹ️  Aucun compte fictif créé (mode réel).');
+  if (!adminCreated) {
+    console.log('ℹ️  Pour créer un admin : définissez ADMIN_PHONE, ADMIN_PASSWORD (et optionnellement ADMIN_NAME, ADMIN_EMAIL) puis relancez npm run db:init.');
   }
   console.log('🎉 Base de données initialisée');
 })().catch((err) => {

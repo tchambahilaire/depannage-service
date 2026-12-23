@@ -31,6 +31,12 @@ function headerHtml() {
                     </span>
                 </div>
                 ${(!APP.guest && !APP.demo) ? `
+                <button class="icon-btn" onclick="exportMyData()" aria-label="Exporter mes données" title="Exporter mes données">
+                    <i class="fas fa-download"></i>
+                </button>
+                <button class="icon-btn" onclick="openDeleteAccountModal()" aria-label="Supprimer mon compte" title="Supprimer mon compte">
+                    <i class="fas fa-user-xmark"></i>
+                </button>
                 <button class="icon-btn" onclick="openChangePasswordModal()" aria-label="Changer le mot de passe" title="Changer le mot de passe">
                     <i class="fas fa-key"></i>
                 </button>` : ''}
@@ -193,7 +199,11 @@ function mechanicItemsHtml() {
                 <small>
                     Atelier : ${esc(mechanic.workshop || '—')} · Zone : ${esc(mechanic.neighborhood || '—')}<br>
                     Interventions réalisées : ${Number(mechanic.totalJobs || 0)} · Tarif de base : ${formatCFA(mechanic.basePrice || 5000)}<br>
-                    Disponibilité : ${mechanic.isAvailable ? 'Disponible' : 'Indisponible'}${mechanicDistanceLabel(mechanic)}
+                    ${mechanic.specialties ? `Spécialités : ${esc(mechanic.specialties)}<br>` : ''}
+                    ${mechanic.serviceRadiusKm ? `Rayon d'intervention : ${Number(mechanic.serviceRadiusKm)} km<br>` : ''}
+                    ${mechanic.bio ? `${esc(mechanic.bio)}<br>` : ''}
+                    ${mechanic.availabilityNote ? `Disponibilité : ${esc(mechanic.availabilityNote)}<br>` : `Disponibilité : ${mechanic.isAvailable ? 'Disponible' : 'Indisponible'}<br>`}
+                    ${formatLastSeen(mechanic.lastSeenAt)}${mechanicDistanceLabel(mechanic)}
                 </small>
                 <div style="margin-top:8px">
                     <button class="btn-ghost" style="width:auto;min-height:32px;margin:0;padding:0 12px;font-size:.72rem" onclick="toggleMechanicReviews('${esc(mechanic.id)}')"><i class="fas fa-star"></i> Voir ses avis</button>
@@ -249,9 +259,12 @@ async function toggleMechanicReviews(id) {
     }
 }
 
-function statusTimelineHtml(status) {
+function statusTimelineHtml(statusOrItem) {
+    const item = (statusOrItem && typeof statusOrItem === 'object') ? statusOrItem : { status: statusOrItem };
+    const status = item.status;
     if (status === 'cancelled') {
-        return '<div class="status-timeline"><span class="tl-step cancelled">Annulée</span></div>';
+        const reason = item.cancelReason ? `<div class="muted" style="margin-top:6px;font-size:12px">Motif : ${escapeHtml(item.cancelReason)}</div>` : '';
+        return `<div class="status-timeline"><span class="tl-step cancelled">Annulée</span></div>${reason}`;
     }
     const steps = [
         ['pending', 'Demandée'],
@@ -323,7 +336,7 @@ function interventionItemHtml(item, role) {
                 <strong style="font-size:.86rem">${esc(serviceLabel(item.panneType))}</strong>
                 <div><small>${esc(item.address || item.description || 'Sans adresse')}</small></div>
                 <div><small>${personLabel} · ${formatDate(item.createdAt)}</small></div>
-                ${statusTimelineHtml(item.status)}
+                ${statusTimelineHtml(item)}
                 ${quoteInfo}${payInfo}
             </div>
             <div style="display:flex;flex-direction:column;align-items:flex-end;gap:6px;flex:0 0 auto;">
@@ -1169,16 +1182,21 @@ async function submitIntervention(mechanicId) {
 
 async function cancelIntervention(id) {
     if (!window.confirm('Annuler cette intervention ?')) return;
+    const reason = window.prompt("Motif d'annulation (optionnel) :", '') || '';
     try {
         if (APP.demo || APP.guest) {
             const item = APP.interventions.find((intervention) => intervention.id === id);
-            if (item) item.status = 'cancelled';
+            if (item) {
+                item.status = 'cancelled';
+                item.cancelReason = reason.trim() || null;
+                item.cancelledAt = new Date().toISOString();
+            }
             persistDemo('demo_interventions', APP.interventions);
             refreshDemoStats();
         } else {
             const data = await api('/interventions/' + encodeURIComponent(id) + '/status', {
                 method: 'PATCH',
-                body: { status: 'cancelled' }
+                body: { status: 'cancelled', cancelReason: reason.trim() || undefined }
             });
             const index = APP.interventions.findIndex((intervention) => intervention.id === id);
             if (index >= 0) APP.interventions[index] = data.intervention;

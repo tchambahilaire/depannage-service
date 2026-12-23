@@ -26,6 +26,10 @@ function mapUser(row) {
         lastSeenAt: row.last_seen_at || null,
         totalJobs: Number(row.total_jobs || 0),
         totalMoney: Number(row.total_money || 0),
+        specialties: row.specialties || '',
+        serviceRadiusKm: row.service_radius_km === null || row.service_radius_km === undefined ? null : Number(row.service_radius_km),
+        bio: row.bio || '',
+        availabilityNote: row.availability_note || '',
         createdAt: row.created_at || null,
     };
 }
@@ -51,6 +55,10 @@ function mapMechanic(row) {
         distanceKm: row.distance_km === null || row.distance_km === undefined ? undefined : Number(row.distance_km),
         etaMinutes: row.eta_minutes === null || row.eta_minutes === undefined ? undefined : Number(row.eta_minutes),
         score: row.score === null || row.score === undefined ? undefined : Number(row.score),
+        specialties: row.specialties || '',
+        serviceRadiusKm: row.service_radius_km === null || row.service_radius_km === undefined ? null : Number(row.service_radius_km),
+        bio: row.bio || '',
+        availabilityNote: row.availability_note || '',
     };
 }
 
@@ -86,6 +94,8 @@ function mapIntervention(row) {
         enRouteAt: row.en_route_at || null,
         completedAt: row.completed_at || null,
         cancelledAt: row.cancelled_at || null,
+        cancelReason: row.cancel_reason || null,
+        cancelledBy: row.cancelled_by || null,
         createdAt: row.created_at || null,
         updatedAt: row.updated_at || null,
     };

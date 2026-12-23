@@ -86,9 +86,9 @@ function makeDb(state) {
         const s = String(sql).replace(/\s+/g, ' ').trim();
         if (/^(BEGIN|COMMIT|ROLLBACK)$/.test(s)) return { rows: [] };
 
-        if (/^SELECT id, role, phone, token_version FROM users/.test(s)) {
+        if (/^SELECT id, role, phone,.*token_version FROM users/.test(s)) {
             const user = state.users[params[0]];
-            return { rows: user ? [{ id: user.id, role: user.role, phone: user.phone, token_version: 0 }] : [] };
+            return { rows: user ? [{ id: user.id, role: user.role, phone: user.phone, email: user.email || null, email_verified: user.email_verified !== false, token_version: 0 }] : [] };
         }
         if (/^SELECT i\.\*, d\.name .* FROM interventions i JOIN users d/.test(s) && /WHERE i\.id = \$1 LIMIT 1/.test(s)) {
             const row = state.interventions.find((item) => item.id === params[0]);

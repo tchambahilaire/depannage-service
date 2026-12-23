@@ -19,10 +19,10 @@ function makeDb({ intervention }) {
         if (/^\s*SELECT 1/.test(sql)) return { rows: [{ ok: 1 }] };
 
         // authenticate(db) : rôle + token_version lus en base
-        if (/SELECT id, role, phone, token_version FROM users/.test(sql)) {
+        if (/SELECT id, role, phone,.*token_version FROM users/.test(sql)) {
             const row = [mechanicA, mechanicB, driver].find((u) => u.id === params[0]);
             return row
-                ? { rows: [{ id: row.id, role: row.role, phone: row.phone, token_version: 0 }] }
+                ? { rows: [{ id: row.id, role: row.role, phone: row.phone, email: row.email || null, email_verified: row.email_verified !== false, token_version: 0 }] }
                 : { rows: [] };
         }
 

@@ -63,11 +63,12 @@ test('inscription : envoie un e-mail de vérification avec un token (jamais dans
             phone: '771234567',
             email: 'awa@example.com',
             name: 'Awa Ndiaye',
-            password: 'motdepasse',
+            password: 'Motdepasse1',
             role: 'driver',
             cniNumber: '1234567890123',
             profilePhoto: 'data:image/png;base64,iVBORw0KGgo=',
             cniPhoto: 'data:image/jpeg;base64,/9j/4AAQSkZJRg==',
+            termsAccepted: true,
         },
     };
     const res = fakeRes();
@@ -95,7 +96,7 @@ test('inscription : envoie un e-mail de vérification avec un token (jamais dans
 });
 
 test('changement de mot de passe : vérifie l’ancien, met à jour le hash et révoque les sessions', async () => {
-    const oldHash = await bcrypt.hash('ancienmotdepasse', 4);
+    const oldHash = await bcrypt.hash('Ancienmot1', 4);
     const queries = [];
     const db = {
         async query(sql, params) {
@@ -106,7 +107,7 @@ test('changement de mot de passe : vérifie l’ancien, met à jour le hash et r
     };
     const req = {
         user: { id: VALID_USER.id },
-        body: { currentPassword: 'ancienmotdepasse', newPassword: 'nouveaumotdepasse' },
+        body: { currentPassword: 'Ancienmot1', newPassword: 'Nouveaumot2' },
     };
     const res = fakeRes();
 
@@ -117,12 +118,12 @@ test('changement de mot de passe : vérifie l’ancien, met à jour le hash et r
 
     const update = queries.find((q) => /UPDATE users/i.test(q.sql));
     assert.ok(update, 'mot de passe mis à jour');
-    assert.equal(await bcrypt.compare('nouveaumotdepasse', update.params[0]), true);
+    assert.equal(await bcrypt.compare('Nouveaumot2', update.params[0]), true);
     assert.ok(queries.some((q) => /UPDATE refresh_tokens SET revoked_at/i.test(q.sql)), 'sessions révoquées');
 });
 
 test('changement de mot de passe : refuse un mot de passe actuel incorrect', async () => {
-    const oldHash = await bcrypt.hash('ancienmotdepasse', 4);
+    const oldHash = await bcrypt.hash('Ancienmot1', 4);
     const db = {
         async query(sql) {
             if (/SELECT id, password FROM users/i.test(sql)) return { rows: [{ id: VALID_USER.id, password: oldHash }] };
@@ -131,7 +132,7 @@ test('changement de mot de passe : refuse un mot de passe actuel incorrect', asy
     };
     const req = {
         user: { id: VALID_USER.id },
-        body: { currentPassword: 'mauvaismotdepasse', newPassword: 'nouveaumotdepasse' },
+        body: { currentPassword: 'Mauvaismot1', newPassword: 'Nouveaumot2' },
     };
 
     await assert.rejects(

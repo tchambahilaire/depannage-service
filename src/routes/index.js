@@ -71,6 +71,9 @@ module.exports = (db) => {
                 iceServers,
                 vapidPublicKey: env.vapidPublicKey || null,
                 googleMapsApiKey: env.googleMapsApiKey || null,
+                supportPhone: env.supportPhone || null,
+                supportWhatsapp: env.supportWhatsapp || null,
+                supportEmail: env.supportEmail || null,
             },
         });
     });
@@ -110,9 +113,12 @@ module.exports = (db) => {
         res.json({ success: true });
     }));
 
-    // Métriques simples (Prometheus text) - protégé en production par METRICS_TOKEN
+    // Métriques simples (Prometheus text) - protégé par METRICS_TOKEN
     router.get('/metrics', asyncHandler(async (req, res) => {
         const token = process.env.METRICS_TOKEN || '';
+        if (env.isProduction && !token) {
+            return res.status(404).type('text/plain').send('not found');
+        }
         if (token) {
             const provided = req.headers['x-metrics-token'] || req.query.token || '';
             if (String(provided) !== token) return res.status(401).type('text/plain').send('unauthorized');

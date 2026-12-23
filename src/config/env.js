@@ -5,18 +5,24 @@ const nodeEnv = process.env.NODE_ENV || 'development';
 const isProduction = nodeEnv === 'production';
 const isTest = nodeEnv === 'test';
 
+const number = (value, fallback) => {
+    const parsed = Number(value);
+    return Number.isFinite(parsed) ? parsed : fallback;
+};
+
 let jwtSecret = process.env.JWT_SECRET;
 if (!jwtSecret) {
     if (isProduction) {
         throw new Error('JWT_SECRET est requis en production.');
     }
     jwtSecret = 'dev-only-secret-change-me';
+} else if (isProduction && jwtSecret.length < 32) {
+    throw new Error('JWT_SECRET doit contenir au moins 32 caractères en production.');
+} else if (!isProduction && jwtSecret.length < 16) {
+    console.warn('[env] JWT_SECRET faible : utilisez une chaîne aléatoire d\'au moins 32 caractères.');
 }
 
-const number = (value, fallback) => {
-    const parsed = Number(value);
-    return Number.isFinite(parsed) ? parsed : fallback;
-};
+const bcryptRounds = Math.min(14, Math.max(10, number(process.env.BCRYPT_ROUNDS, 12)));
 
 module.exports = {
     nodeEnv,
@@ -26,7 +32,7 @@ module.exports = {
     jwtSecret,
     jwtExpiresIn: process.env.JWT_EXPIRES_IN || '7d',
     corsOrigin: process.env.CORS_ORIGIN || '*',
-    bcryptRounds: number(process.env.BCRYPT_ROUNDS, 10),
+    bcryptRounds,
     // Clé API Google Maps (JavaScript API + Geocoding) exposée au navigateur
     // via /api/config — à restreindre par référent HTTP dans Google Cloud.
     googleMapsApiKey: process.env.GOOGLE_MAPS_API_KEY || '',
@@ -44,6 +50,10 @@ module.exports = {
     vapidSubject: process.env.VAPID_SUBJECT || 'mailto:support@depannage.cm',
     // Attente serveur avant de déclarer un destinataire hors ligne injoignable (ms)
     callRingTimeoutMs: number(process.env.CALL_RING_TIMEOUT_MS, 20000),
+    // Support / contact (affiché dans l'application)
+    supportPhone: process.env.SUPPORT_PHONE || '',
+    supportWhatsapp: process.env.SUPPORT_WHATSAPP || '',
+    supportEmail: process.env.SUPPORT_EMAIL || '',
     // Redis (optionnel) : rate-limit / tickets WS / scale multi-instance
     redisUrl: process.env.REDIS_URL || '',
     // IA diagnostic (optionnel) : API compatible OpenAI

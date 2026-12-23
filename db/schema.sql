@@ -23,6 +23,10 @@ CREATE TABLE IF NOT EXISTS users (
     last_location_at TIMESTAMPTZ,
     total_jobs INTEGER NOT NULL DEFAULT 0,
     total_money INTEGER NOT NULL DEFAULT 0,
+    specialties TEXT,
+    service_radius_km INTEGER CHECK (service_radius_km IS NULL OR (service_radius_km >= 1 AND service_radius_km <= 500)),
+    bio TEXT,
+    availability_note VARCHAR(255),
     reset_token_hash TEXT,
     reset_token_expires_at TIMESTAMPTZ,
     email_verified BOOLEAN NOT NULL DEFAULT FALSE,
@@ -30,6 +34,11 @@ CREATE TABLE IF NOT EXISTS users (
     email_verification_expires_at TIMESTAMPTZ,
     last_seen_at TIMESTAMPTZ,
     token_version INTEGER NOT NULL DEFAULT 0,
+    failed_login_attempts INTEGER NOT NULL DEFAULT 0,
+    locked_until TIMESTAMPTZ,
+    terms_accepted_at TIMESTAMPTZ,
+    privacy_accepted_at TIMESTAMPTZ,
+    verification_note TEXT,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
@@ -61,6 +70,8 @@ CREATE TABLE IF NOT EXISTS interventions (
     en_route_at TIMESTAMPTZ,
     completed_at TIMESTAMPTZ,
     cancelled_at TIMESTAMPTZ,
+    cancel_reason TEXT,
+    cancelled_by UUID REFERENCES users(id) ON DELETE SET NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );

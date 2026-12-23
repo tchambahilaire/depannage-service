@@ -48,10 +48,10 @@ const mechanic = {
 
 const fakeDb = {
     async query(sql, params = []) {
-        if (/SELECT id, role, phone, token_version FROM users/.test(sql)) {
+        if (/SELECT id, role, phone,.*token_version FROM users/.test(sql)) {
             const row = [driver, mechanic, admin].find((u) => u.id === params[0]);
             return row
-                ? { rows: [{ id: row.id, role: row.role, phone: row.phone, token_version: Number(row.token_version || 0) }] }
+                ? { rows: [{ id: row.id, role: row.role, phone: row.phone, email: row.email || null, email_verified: row.email_verified !== false, token_version: Number(row.token_version || 0) }] }
                 : { rows: [] };
         }
 
@@ -75,9 +75,10 @@ const fakeDb = {
         }
 
         if (/UPDATE users\s+SET verified = \$1/.test(sql)) {
-            const row = params[1] === mechanic.id && mechanic.role === 'mechanic' ? mechanic : null;
+            const id = params[2] ?? params[1];
+            const row = id === mechanic.id && mechanic.role === 'mechanic' ? mechanic : null;
             if (!row) return { rows: [] };
-            return { rows: [{ ...row, verified: params[0] === true }] };
+            return { rows: [{ ...row, verified: params[0] === true, verification_note: params[2] !== undefined ? (params[1] || null) : null }] };
         }
 
         return { rows: [] };

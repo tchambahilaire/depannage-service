@@ -20,8 +20,8 @@
 ## Base de données (PostgreSQL)
 - Schéma + migrations appliqués automatiquement au démarrage (`prestart` → `scripts/migrate.js`, source unique : `db/schema.sql` puis `db/migrations/*.sql` dans l'ordre).
 - En production, un échec de migration **fait échouer le démarrage** (comportement voulu).
-- Pas de seed démo en production : `db:init` ne crée les comptes démo que hors production, ou avec `SEED_DEMO=1` explicite. Supprimer les comptes démo s'ils ont déjà été créés.
-- Compte administrateur : créé via `scripts/create-admin.js` avec `ADMIN_EMAIL`/`ADMIN_PHONE`/`ADMIN_PASSWORD` (aucun secret dans le code). Changer tout mot de passe admin ayant pu circuler.
+- Pas de seed démo par défaut : `db:init` ne crée des comptes de test que si `SEED_DEMO=1` est défini explicitement. Ne pas utiliser `SEED_DEMO=1` en production.
+- Compte administrateur : définir `ADMIN_PHONE` + `ADMIN_PASSWORD` (+ `ADMIN_NAME`/`ADMIN_EMAIL` optionnels) puis lancer `npm run db:init` (ou utiliser `scripts/create-admin.js`). Changer tout mot de passe admin ayant pu circuler.
 - Sauvegardes : activer PITR/Point-in-Time Recovery du fournisseur (Neon…) et vérifier la procédure de restauration (voir `EXPLOITATION.md`).
 
 ## Sécurité rapide
@@ -32,7 +32,9 @@
 ## Vérifications post-déploiement
 - `GET /api/health/live` répond OK (processus) et `GET /api/health` OK (base).
 - CI verte (lint + tests unitaires + intégration DB) sur le commit déployé.
-- Connexion/inscription fonctionnent ; les anciens tokens sont rejetés si `token_version` a été incrémenté.
+- Connexion/inscription fonctionnent avec de vrais comptes (numéro CNI + photo de profil claire, consentement CGU/confidentialité).
+- Les anciens tokens sont rejetés si `token_version` a été incrémenté.
 - Envoi email testé (si activé) : vérification + reset de mot de passe reçus par email uniquement.
 - Appel vocal testé dans le navigateur (politique micro `microphone=(self)`), présence WebSocket affichée.
 - Logs serveur consultables et lisibles (lignes JSON avec `requestId`).
+- Coordonnées de support configurées (`SUPPORT_PHONE`/`SUPPORT_WHATSAPP`/`SUPPORT_EMAIL`) et visibles.

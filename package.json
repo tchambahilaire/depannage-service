@@ -5,9 +5,10 @@
   "description": "Plateforme d'assistance routière : chauffeurs, mécaniciens et interventions en temps réel.",
   "main": "index.js",
   "scripts": {
-    "prestart": "node scripts/migrate.js",
+    "prestart": "bash scripts/ensure-db.sh && node scripts/migrate.js",
     "start": "node index.js",
-    "dev": "nodemon",
+    "dev": "bash scripts/dev-all.sh",
+    "dev:server": "bash scripts/ensure-db.sh && node scripts/migrate.js && nodemon",
     "db:init": "node scripts/db-init.js",
     "db:migrate": "node scripts/migrate.js",
     "db:install": "bash scripts/db-install.sh",

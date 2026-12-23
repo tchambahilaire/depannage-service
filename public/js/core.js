@@ -10,8 +10,8 @@ const API_BASE = (window.API_BASE_URL || (window.location.origin && /^https?:/.t
     ? window.location.origin
     : 'http://localhost:5000')).replace(/\/$/, '');
 
-// Les comptes de démonstration sont proposés en local (localhost) et sur
-// l'hébergement statique GitHub Pages (sans backend disponible).
+// Les comptes de démonstration sont désactivés : l'application utilise
+// uniquement les vrais comptes (API / base de données).
 const STATIC_HOST = (() => {
     try {
         return (window.location.hostname || '').toLowerCase().endsWith('.github.io');
@@ -20,24 +20,11 @@ const STATIC_HOST = (() => {
     }
 })();
 
-const DEMO_ENABLED = (() => {
-    try {
-        const host = (window.location.hostname || '').toLowerCase();
-        return host === 'localhost' || host === '127.0.0.1' || host === '::1' || STATIC_HOST;
-    } catch (_) {
-        return false;
-    }
-})();
+const DEMO_ENABLED = false;
 
-// Sur l'hébergement statique (GitHub Pages), aucun POST /api n'est possible :
-// le serveur répond 405. On bascule donc les identifiants démo connus en
-// mode démo local, et tout autre appel API affiche un message clair.
-const DEMO_ONLY_MESSAGE = 'Version démo hébergée sans serveur : utilisez les boutons Chauffeur / Mécanicien / Admin ou « Continuer en invité ».';
-const DEMO_CREDENTIALS = {
-    '771234567': 'driver',
-    '770000000': 'mechanic',
-    '772222222': 'admin'
-};
+// Sur un hébergement statique sans backend, les appels API ne sont pas disponibles.
+const DEMO_ONLY_MESSAGE = 'Le serveur n\'est pas disponible pour le moment. Veuillez réessayer plus tard.';
+const DEMO_CREDENTIALS = {};
 
 // ---------------------------------------------------------------------------
 // Données de démonstration (utilisées sans API / sans base de données)
@@ -937,12 +924,12 @@ function registerFormHtml() {
             </div>
             <div class="form-row">
                 <label class="field">
-                    <span>Photo de profil (obligatoire)</span>
+                    <span>Photo de profil claire (obligatoire)</span>
                     <input id="regProfilePhoto" type="file" accept="image/jpeg,image/png,image/webp,image/gif" required>
                 </label>
                 <label class="field">
-                    <span>Photo de la CNI (obligatoire)</span>
-                    <input id="regCniPhoto" type="file" accept="image/jpeg,image/png,image/webp,image/gif" required>
+                    <span>Photo de la CNI (optionnel)</span>
+                    <input id="regCniPhoto" type="file" accept="image/jpeg,image/png,image/webp,image/gif">
                 </label>
             </div>
             <div class="role-buttons" id="regRole">
@@ -965,13 +952,16 @@ function registerFormHtml() {
                     <input id="regBasePrice" type="number" min="0" step="500" value="5000">
                 </label>
             </div>
+            <label class="consent-field">
+                <input id="regTerms" type="checkbox" required>
+                <span>J'accepte les <button type="button" class="link-btn" onclick="openLegal('terms')">Conditions d'utilisation</button> et la <button type="button" class="link-btn" onclick="openLegal('privacy')">Politique de confidentialité</button>.</span>
+            </label>
             <button class="btn-success" type="submit">
                 <i class="fas fa-user-plus"></i> Créer mon compte
             </button>
         </form>
         <div class="auth-links">
             <span class="link" onclick="toggleAuth()">J'ai déjà un compte</span>
-            <span class="link" onclick="startGuest()">Continuer en invité</span>
         </div>
     `;
 }
@@ -1078,7 +1068,7 @@ function renderAuth() {
                 </div>
                 <div class="auth-brand-footer">
                     <span>© ${new Date().getFullYear()} Dépannage Service</span>
-                    <span>Assistance routière</span>
+                    <span>${(APP.config && (APP.config.supportPhone || APP.config.supportEmail)) ? [APP.config.supportPhone, APP.config.supportEmail].filter(Boolean).join(' · ') : 'Assistance routière'}</span>
                 </div>
             </aside>
 
@@ -1094,14 +1084,7 @@ function renderAuth() {
                     <p>${head.sub}</p>
                 </div>
                 ${bodyByView[view] || loginFormHtml()}
-                ${(view === 'login' || view === 'register') && DEMO_ENABLED ? `<div class="demo-box">
-                    <span>Comptes de démonstration</span>
-                    <div class="demo-accounts">
-                        <button class="demo-chip" type="button" onclick="demoLogin('driver')">Chauffeur</button>
-                        <button class="demo-chip" type="button" onclick="demoLogin('mechanic')">Mécanicien</button>
-                        <button class="demo-chip" type="button" onclick="demoLogin('admin')">Admin</button>
-                    </div>
-                </div>` : ''}
+
             </section>
         </div>
     `;
@@ -1115,17 +1098,6 @@ async function login() {
         return;
     }
 
-    // Hébergement statique (GitHub Pages) : pas de POST /api (405).
-    // Les identifiants démo connus ouvrent le mode démo local.
-    if (STATIC_HOST) {
-        const demoRole = DEMO_CREDENTIALS[String(phone).replace(/\s+/g, '')];
-        if (demoRole && password === '1234') {
-            enterDemo(demoRole);
-            return;
-        }
-        showToast(DEMO_ONLY_MESSAGE, true);
-        return;
-    }
 
     const button = document.getElementById('loginBtn');
     if (button) {
@@ -1181,9 +1153,14 @@ async function register() {
     const workshopName = document.getElementById('regWorkshop')?.value.trim();
     const neighborhood = document.getElementById('regNeighborhood')?.value.trim();
     const basePrice = document.getElementById('regBasePrice')?.value;
+    const termsAccepted = document.getElementById('regTerms')?.checked === true;
 
     if (!name || !phone || !email || !password || !cniNumber) {
         showToast('Remplissez le nom, le téléphone, l\'e-mail, le mot de passe et le numéro CNI.', true);
+        return;
+    }
+    if (!termsAccepted) {
+        showToast("Vous devez accepter les Conditions d'utilisation et la Politique de confidentialité.", true);
         return;
     }
     if (password.length < 8) {
@@ -1191,17 +1168,12 @@ async function register() {
         return;
     }
 
-    // Hébergement statique (GitHub Pages) : pas de POST /api (405).
-    if (STATIC_HOST) {
-        showToast(DEMO_ONLY_MESSAGE, true);
-        return;
-    }
-
     let profilePhoto;
     let cniPhoto;
     try {
         profilePhoto = await readImage(document.getElementById('regProfilePhoto')?.files?.[0], 'La photo de profil');
-        cniPhoto = await readImage(document.getElementById('regCniPhoto')?.files?.[0], 'La photo de la CNI');
+        const cniFile = document.getElementById('regCniPhoto')?.files?.[0];
+        cniPhoto = cniFile ? await readImage(cniFile, 'La photo de la CNI') : undefined;
     } catch (error) {
         showToast(error.message, true);
         return;
@@ -1221,7 +1193,8 @@ async function register() {
                 cniPhoto: cniPhoto,
                 workshopName: role === 'mechanic' ? (workshopName || undefined) : undefined,
                 neighborhood: neighborhood || undefined,
-                basePrice: role === 'mechanic' && basePrice !== '' ? Number(basePrice) : undefined
+                basePrice: role === 'mechanic' && basePrice !== '' ? Number(basePrice) : undefined,
+                termsAccepted: termsAccepted
             }
         });
         persistSessionTokens(data);
@@ -1378,3 +1351,155 @@ function toggleMechanicStatus() {
 // En-tête des tableaux de bord
 // ---------------------------------------------------------------------------
 
+
+function openLegal(kind) {
+    const content = {
+        terms: {
+            title: "Conditions d'utilisation",
+            body: `
+                <p>En utilisant Dépannage Service, vous acceptez les règles suivantes.</p>
+                <h3>1. Objet du service</h3>
+                <p>Dépannage Service met en relation des chauffeurs et des mécaniciens pour une assistance routière. La plateforme facilite la demande, le suivi et la communication, mais ne remplace pas les obligations légales des parties.</p>
+                <h3>2. Comptes et informations exactes</h3>
+                <p>Vous vous engagez à fournir des informations exactes (identité, téléphone, e-mail, CNI, photos). Les comptes contenant de fausses informations peuvent être suspendus.</p>
+                <h3>3. Mécaniciens</h3>
+                <p>Les mécaniciens doivent fournir des informations professionnelles exactes. Leur visibilité auprès des chauffeurs peut dépendre d'une validation par l'administration.</p>
+                <h3>4. Interventions et paiements</h3>
+                <p>Les prix, délais et conditions d'intervention doivent être confirmés entre les parties dans l'application. En cas de paiement, le statut affiché dans l'application fait foi pour le suivi.</p>
+                <h3>5. Comportement</h3>
+                <p>Tout usage frauduleux, abusif, illégal ou dangereux est interdit. Les contenus/photos partagés doivent être liés au service.</p>
+                <h3>6. Responsabilité</h3>
+                <p>Chaque utilisateur reste responsable de ses déclarations, de son véhicule/équipement et du respect de la loi. En cas d'urgence ou de danger, contactez les services d'urgence compétents.</p>
+                <h3>7. Support</h3>
+                <p>Pour toute question ou demande liée au compte, utilisez les coordonnées de support configurées par l'administrateur du service.</p>`
+        },
+        privacy: {
+            title: "Politique de confidentialité",
+            body: `
+                <p>Cette politique explique quelles données sont traitées lors de l'utilisation de Dépannage Service.</p>
+                <h3>Données collectées</h3>
+                <ul>
+                    <li>Identité et contact : nom, téléphone, e-mail.</li>
+                    <li>Vérification : numéro CNI, photo de profil claire (photo de la CNI si fournie).</li>
+                    <li>Service : rôle, atelier/quartier, disponibilités, interventions, messages, avis.</li>
+                    <li>Localisation : position GPS partagée pour la demande ou le suivi d'intervention.</li>
+                    <li>Données techniques : journaux de sécurité, jetons de session, informations nécessaires au fonctionnement.</li>
+                </ul>
+                <h3>Utilisation</h3>
+                <p>Ces données servent à créer les comptes, vérifier les profils, mettre en relation chauffeurs et mécaniciens, suivre les interventions, assurer la sécurité, prévenir la fraude et fournir l'assistance.</p>
+                <h3>Partage</h3>
+                <p>Les informations nécessaires à une intervention sont partagées entre les participants concernés (chauffeur, mécanicien, administration). Les données ne sont pas vendues.</p>
+                <h3>Conservation</h3>
+                <p>Les données sont conservées pendant la durée nécessaire au service, aux obligations légales et à la gestion des litiges. Vous pouvez demander la mise à jour de vos informations depuis votre profil.</p>
+                <h3>Sécurité</h3>
+                <p>Des mesures techniques sont mises en place (authentification, contrôle d'accès, mots de passe hachés). Aucun système n'est totalement infaillible ; signalez tout problème au support.</p>
+                <h3>Vos droits</h3>
+                <p>Vous pouvez demander l'accès, la correction ou la suppression de vos données selon les règles applicables, sous réserve des obligations légales de conservation.</p>`
+        }
+    };
+    const item = content[kind] || content.terms;
+    let overlay = document.getElementById('legalOverlay');
+    if (!overlay) {
+        overlay = document.createElement('div');
+        overlay.id = 'legalOverlay';
+        overlay.className = 'legal-overlay hidden';
+        overlay.innerHTML = `
+            <div class="legal-card" role="dialog" aria-modal="true" aria-labelledby="legalTitle">
+                <h2 id="legalTitle"></h2>
+                <div id="legalBody"></div>
+                <div class="legal-actions">
+                    <button type="button" class="btn-primary" style="width:auto" onclick="closeLegal()">Fermer</button>
+                </div>
+            </div>`;
+        overlay.addEventListener('click', (e) => { if (e.target === overlay) closeLegal(); });
+        document.body.appendChild(overlay);
+    }
+    document.getElementById('legalTitle').textContent = item.title;
+    document.getElementById('legalBody').innerHTML = item.body;
+    overlay.classList.remove('hidden');
+}
+
+function closeLegal() {
+    document.getElementById('legalOverlay')?.classList.add('hidden');
+}
+
+async function exportMyData() {
+    if (APP.guest || APP.demo) { showToast('Connectez-vous avec un vrai compte.', true); return; }
+    try {
+        const data = await api('/users/me/export');
+        const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'mes-donnees-depannage-service.json';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(url);
+        showToast('Vos données ont été exportées.');
+    } catch (error) {
+        showToast(error.message || "Impossible d'exporter vos données.", true);
+    }
+}
+
+function openDeleteAccountModal() {
+    if (APP.guest || APP.demo) { showToast('Connectez-vous avec un vrai compte.', true); return; }
+    document.getElementById('deleteAccountModal')?.remove();
+    const overlay = document.createElement('div');
+    overlay.id = 'deleteAccountModal';
+    overlay.className = 'modal-overlay';
+    overlay.innerHTML = `
+        <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="deleteAccountTitle">
+            <div class="modal-head">
+                <div>
+                    <p class="eyebrow" style="margin:0 0 4px">Compte</p>
+                    <h3 id="deleteAccountTitle" style="margin:0;font-size:1.1rem">Supprimer mon compte</h3>
+                </div>
+                <button type="button" class="icon-btn" onclick="closeDeleteAccountModal()" aria-label="Fermer">
+                    <i class="fas fa-xmark"></i>
+                </button>
+            </div>
+            <p style="margin:0 0 14px;color:var(--muted);font-size:.86rem">Cette action est définitive. Vos données de compte seront supprimées. Entrez votre mot de passe pour confirmer.</p>
+            <form class="auth-form" onsubmit="event.preventDefault(); submitDeleteAccount();">
+                <label class="field">
+                    <span>Mot de passe</span>
+                    <input id="daPassword" type="password" autocomplete="current-password" placeholder="Votre mot de passe" required>
+                </label>
+                <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:4px;flex-wrap:wrap">
+                    <button type="button" class="btn-ghost" style="width:auto" onclick="closeDeleteAccountModal()">Annuler</button>
+                    <button type="submit" class="btn-danger" id="daSubmitBtn" style="width:auto">
+                        <i class="fas fa-trash"></i> Supprimer définitivement
+                    </button>
+                </div>
+            </form>
+        </div>
+    `;
+    overlay.addEventListener('click', (e) => { if (e.target === overlay) closeDeleteAccountModal(); });
+    document.body.appendChild(overlay);
+    document.getElementById('daPassword')?.focus();
+}
+
+function closeDeleteAccountModal() {
+    document.getElementById('deleteAccountModal')?.remove();
+}
+
+async function submitDeleteAccount() {
+    const password = (document.getElementById('daPassword')?.value || '');
+    if (!password) { showToast('Entrez votre mot de passe.', true); return; }
+    const btn = document.getElementById('daSubmitBtn');
+    if (btn) { btn.disabled = true; btn.innerHTML = '<i class="fas fa-circle-notch fa-spin"></i> Suppression…'; }
+    try {
+        await api('/users/me', { method: 'DELETE', body: { password } });
+        closeDeleteAccountModal();
+        showToast('Compte supprimé.');
+        APP.user = null;
+        APP.token = null;
+        APP.refreshToken = null;
+        clearSession();
+        renderAuth();
+    } catch (error) {
+        showToast(error.message || 'Impossible de supprimer le compte.', true);
+    } finally {
+        if (btn) { btn.disabled = false; btn.innerHTML = '<i class="fas fa-trash"></i> Supprimer définitivement'; }
+    }
+}
