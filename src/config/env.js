@@ -60,9 +60,6 @@ module.exports = {
     aiApiKey: process.env.AI_API_KEY || '',
     aiModel: process.env.AI_MODEL || 'gpt-4o-mini',
     aiBaseUrl: process.env.AI_BASE_URL || 'https://api.openai.com/v1',
-    // Paiements (générique / webhook)
-    paymentProvider: process.env.PAYMENT_PROVIDER || 'manual',
-    paymentWebhookSecret: process.env.PAYMENT_WEBHOOK_SECRET || '',
     publicBaseUrl: process.env.PUBLIC_BASE_URL || '',
     db: {
         host: process.env.DB_HOST || 'localhost',

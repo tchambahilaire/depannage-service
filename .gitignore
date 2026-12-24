@@ -12,3 +12,4 @@ public/uploads/
 
 # Uploads locaux
 public/uploads/
+*.bak

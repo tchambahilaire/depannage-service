@@ -1,6 +1,5 @@
 const express = require('express');
 const interventionsController = require('../controllers/interventions.controller');
-const paymentsController = require('../controllers/payments.controller');
 const { authenticate, requireRole } = require('../middleware/auth');
 
 module.exports = (db) => {
@@ -19,8 +18,6 @@ module.exports = (db) => {
     router.post('/:id/quote/decision', interventionsController.decideQuote(db));
     // Alias utilisé par le front (`/quote/respond`).
     router.post('/:id/quote/respond', interventionsController.decideQuote(db));
-    router.post('/:id/payments', paymentsController.create(db));
-    router.get('/:id/payments', paymentsController.list(db));
     router.post('/:id/media', interventionsController.uploadMedia(db));
     router.get('/:id/media', interventionsController.listMedia(db));
 

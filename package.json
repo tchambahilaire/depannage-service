@@ -22,7 +22,10 @@
     "db:down": "docker compose stop postgres",
     "db:reset": "docker compose down -v",
     "db:backup": "bash scripts/db-backup.sh",
-    "dev:all": "bash scripts/dev-all.sh"
+    "dev:all": "bash scripts/dev-all.sh",
+    "dev:simple": "bash scripts/dev-simple.sh",
+    "validate:env": "node scripts/validate-env.js",
+    "db:check": "bash scripts/ensure-db.sh"
   },
   "engines": {
     "node": ">=20 <24"

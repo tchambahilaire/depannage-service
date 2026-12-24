@@ -10,9 +10,10 @@ const reviewsRoutes = require('./reviews.routes');
 const messagesRoutes = require('./messages.routes');
 const callsRoutes = require('./calls.routes');
 const notificationsRoutes = require('./notifications.routes');
-const paymentsRoutes = require('./payments.routes');
+
 const aiRoutes = require('./ai.routes');
 const usersController = require('../controllers/users.controller');
+const adminController = require('../controllers/admin.controller');
 
 function withTimeout(promise, ms) {
     return Promise.race([
@@ -123,10 +124,9 @@ module.exports = (db) => {
             const provided = req.headers['x-metrics-token'] || req.query.token || '';
             if (String(provided) !== token) return res.status(401).type('text/plain').send('unauthorized');
         }
-        let users=0, interventions=0, payments=0;
+        let users=0, interventions=0;
         try { users = Number((await db.query('SELECT COUNT(*)::int AS c FROM users')).rows[0].c); } catch (_) {}
         try { interventions = Number((await db.query('SELECT COUNT(*)::int AS c FROM interventions')).rows[0].c); } catch (_) {}
-        try { payments = Number((await db.query("SELECT COUNT(*)::int AS c FROM payments WHERE status='paid'")).rows[0].c); } catch (_) {}
         const lines = [
             '# HELP depannage_users_total Total users',
             '# TYPE depannage_users_total gauge',
@@ -134,9 +134,6 @@ module.exports = (db) => {
             '# HELP depannage_interventions_total Total interventions',
             '# TYPE depannage_interventions_total gauge',
             `depannage_interventions_total ${interventions}`,
-            '# HELP depannage_payments_paid_total Total paid payments',
-            '# TYPE depannage_payments_paid_total gauge',
-            `depannage_payments_paid_total ${payments}`,
             '# HELP depannage_uptime_seconds Process uptime',
             '# TYPE depannage_uptime_seconds gauge',
             `depannage_uptime_seconds ${Math.round(process.uptime())}`,
@@ -168,10 +165,20 @@ module.exports = (db) => {
     router.use('/messages', messagesRoutes(db));
     router.use('/calls', callsRoutes(db));
     router.use('/notifications', notificationsRoutes(db));
-    // /payments/webhook est public (signature HMAC) ; les autres routes
-    // /payments/* et /ai/* exigent un JWT (voir leurs routeurs).
-    router.use('/payments', paymentsRoutes(db));
     router.use('/ai', aiRoutes(db));
+
+    // Routes administrateur - protégées par authentification + rôle admin
+    // Le pool db est passé en deuxième paramètre au contrôleur
+    router.get('/admin/stats', authenticate(db), asyncHandler(async (req, res) => await adminController.stats(db, req, res)));
+    router.get('/admin/users', authenticate(db), asyncHandler(async (req, res) => await adminController.listUsers(db, req, res)));
+    router.get('/admin/users/:id', authenticate(db), asyncHandler(async (req, res) => await adminController.getUser(db, req, res)));
+    router.patch('/admin/users/:id', authenticate(db), asyncHandler(async (req, res) => await adminController.updateUser(db, req, res)));
+    router.get('/admin/interventions', authenticate(db), asyncHandler(async (req, res) => await adminController.listInterventions(db, req, res)));
+    router.get('/admin/interventions/:id', authenticate(db), asyncHandler(async (req, res) => await adminController.getIntervention(db, req, res)));
+    router.patch('/admin/interventions/:id/status', authenticate(db), asyncHandler(async (req, res) => await adminController.updateInterventionStatus(db, req, res)));
+    router.post('/admin/interventions/:id/assign', authenticate(db), asyncHandler(async (req, res) => await adminController.assignMechanic(db, req, res)));
+    router.delete('/admin/users/:id', authenticate(db), asyncHandler(async (req, res) => await adminController.deleteUser(db, req, res)));
+    router.get('/admin/health', authenticate(db), asyncHandler(async (req, res) => await adminController.healthCheck(db, req, res)));
 
     return router;
 };

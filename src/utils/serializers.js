@@ -89,33 +89,15 @@ function mapIntervention(row) {
         quoteStatus: row.quote_status || 'none',
         quotedAt: row.quoted_at || null,
         quotedBy: row.quoted_by || null,
-        paymentStatus: row.payment_status || 'unpaid',
         acceptedAt: row.accepted_at || null,
         enRouteAt: row.en_route_at || null,
         completedAt: row.completed_at || null,
         cancelledAt: row.cancelled_at || null,
         cancelReason: row.cancel_reason || null,
         cancelledBy: row.cancelled_by || null,
+        paymentStatus: row.payment_status || 'unpaid',
         createdAt: row.created_at || null,
         updatedAt: row.updated_at || null,
-    };
-}
-
-function mapPayment(row) {
-    if (!row) return null;
-    return {
-        id: row.id,
-        interventionId: row.intervention_id,
-        userId: row.user_id,
-        provider: row.provider || 'manual',
-        amount: Number(row.amount || 0),
-        currency: row.currency || 'XAF',
-        status: row.status || 'pending',
-        reference: row.reference || null,
-        checkoutUrl: row.checkout_url || null,
-        createdAt: row.created_at || null,
-        updatedAt: row.updated_at || null,
-        paidAt: row.paid_at || null,
     };
 }
 
@@ -145,6 +127,25 @@ function mapMessage(row) {
         body: row.body,
         readAt: row.read_at || null,
         createdAt: row.created_at || null,
+    };
+}
+
+function mapPayment(row) {
+    if (!row) return null;
+    return {
+        id: row.id,
+        interventionId: row.intervention_id || null,
+        userId: row.user_id || null,
+        provider: row.provider || 'manual',
+        amount: Number(row.amount || 0),
+        currency: row.currency || 'XAF',
+        status: row.status || 'unpaid',
+        reference: row.reference || null,
+        idempotencyKey: row.idempotency_key || null,
+        checkoutUrl: row.checkout_url || null,
+        createdAt: row.created_at || null,
+        updatedAt: row.updated_at || null,
+        paidAt: row.paid_at || null,
     };
 }
 

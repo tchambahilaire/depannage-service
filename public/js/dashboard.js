@@ -110,10 +110,10 @@ function quickActionsHtml() {
         ['showReviews()', 'fa-star', 'Avis'],
         ['showSecuritySettings()', 'fa-shield-alt', 'Sécurité'],
         ['showVerification()', 'fa-id-card', 'Vérification'],
-        ['showPaymentAPIs()', 'fa-credit-card', 'Paiements'],
         ['showInvoices()', 'fa-file-invoice', 'Factures'],
         ['shareLocation()', 'fab fa-whatsapp', 'Partager'],
-        ['sendSOS()', 'fa-exclamation-triangle', 'SOS']
+        ['sendSOS()', 'fa-exclamation-triangle', 'SOS'],
+        ['showAdminDashboard()', 'fa-shields-admin', 'Admin']
     ];
     return `
         <div class="quick-actions">
@@ -301,9 +301,7 @@ function interventionItemHtml(item, role) {
         ? `<button class="btn-success" style="width:auto;min-height:34px;margin:0;padding:0 10px;font-size:.74rem" onclick="respondQuote('${esc(item.id)}','accept')">Accepter devis</button>
            <button class="btn-ghost" style="width:auto;min-height:34px;margin:0;padding:0 10px;font-size:.74rem" onclick="respondQuote('${esc(item.id)}','decline')">Refuser</button>`
         : '';
-    const payBtn = (role === 'driver' && item.status === 'completed' && item.paymentStatus !== 'paid')
-        ? `<button class="btn-primary" style="width:auto;min-height:34px;margin:0;padding:0 10px;font-size:.74rem" onclick="openPaymentModal('${esc(item.id)}')"><i class="fas fa-credit-card"></i> Payer</button>`
-        : '';
+    const payBtn = '';
 
     if (role === 'driver' && ['pending', 'accepted', 'en_route'].includes(item.status)) {
         actions = `${contactActions}${trackBtn}${quoteBtnsDriver}<button class="btn-ghost" style="width:auto;min-height:34px;margin:0;padding:0 12px;font-size:.74rem" onclick="cancelIntervention('${esc(item.id)}')">Annuler</button>`;
@@ -326,9 +324,6 @@ function interventionItemHtml(item, role) {
     const quoteInfo = item.quoteStatus && item.quoteStatus !== 'none'
         ? `<div><small>Devis: ${formatCFA(item.quotedPrice || 0)} · ${esc(item.quoteStatus)}</small></div>`
         : '';
-    const payInfo = item.paymentStatus && item.paymentStatus !== 'unpaid'
-        ? `<div><small>Paiement: ${esc(item.paymentStatus)}</small></div>`
-        : '';
 
     return `
         <div class="fleet-item" style="align-items:flex-start;">
@@ -337,7 +332,7 @@ function interventionItemHtml(item, role) {
                 <div><small>${esc(item.address || item.description || 'Sans adresse')}</small></div>
                 <div><small>${personLabel} · ${formatDate(item.createdAt)}</small></div>
                 ${statusTimelineHtml(item)}
-                ${quoteInfo}${payInfo}
+                ${quoteInfo}
             </div>
             <div style="display:flex;flex-direction:column;align-items:flex-end;gap:6px;flex:0 0 auto;">
                 <span class="verification-badge ${statusBadge(item.status)}">${esc(statusLabel(item.status))}</span>
@@ -957,12 +952,6 @@ function openRequestModal(mechanicId) {
             <span>Photo de la panne (optionnel)</span>
             <input id="reqPhoto" type="file" accept="image/*" capture="environment">
         </label>
-        <label class="field">
-            <span>Moyen de paiement</span>
-            <select id="reqPayment">
-                ${methods.map((method) => `<option value="${method[0]}" ${APP.selectedPayment === method[0] ? 'selected' : ''}>${method[1]}</option>`).join('')}
-            </select>
-        </label>
     `, `
         <button class="btn-ghost" style="flex:1;margin:0" onclick="closeModal()">Annuler</button>
         <button class="btn-danger" id="submitRequestBtn" style="flex:1;margin:0" onclick="submitIntervention('${mechanic ? esc(mechanic.id) : ''}')">
@@ -1076,8 +1065,6 @@ function renderAiDiagnosis(d) {
 async function submitIntervention(mechanicId) {
     const address = document.getElementById('reqAddress')?.value.trim();
     const description = document.getElementById('reqDescription')?.value.trim();
-    const payment = document.getElementById('reqPayment')?.value || APP.selectedPayment;
-    APP.selectedPayment = payment;
 
     const submitButton = document.getElementById('submitRequestBtn');
     if (submitButton) {
@@ -1145,7 +1132,6 @@ async function submitIntervention(mechanicId) {
                 latitude: latitude,
                 longitude: longitude,
                 estimatedPrice: APP.selectedPrice,
-                paymentMethod: payment,
                 createdAt: new Date().toISOString(),
                 updatedAt: new Date().toISOString()
             });
@@ -1761,60 +1747,105 @@ async function respondQuote(interventionId, action) {
     } catch (e) { showToast(e.message || 'Erreur devis', true); }
 }
 
-async function openPaymentModal(interventionId) {
-    const it = (APP.interventions || []).find(i => i.id === interventionId);
-    const amount = Number(it?.finalPrice ?? it?.quotedPrice ?? it?.estimatedPrice ?? 0);
-    showModal('Paiement Mobile Money', `
-        <p style="margin-bottom:10px">Montant à payer : <strong>${formatCFA(amount)}</strong></p>
-        <label class="field"><span>Fournisseur</span>
-            <select id="payProvider">
-                <option value="wave">Wave</option>
-                <option value="orange_money">Orange Money</option>
-                <option value="mtn_momo">MTN MoMo</option>
-                <option value="manual">Manuel (espèces/reçu)</option>
-            </select>
-        </label>
-        <label class="field"><span>Téléphone Mobile Money (optionnel)</span><input id="payPhone" type="tel" placeholder="6xx xxx xxx"></label>
-        <div id="payResult" style="font-size:.82rem;color:var(--muted)"></div>
-    `, `
-        <button class="btn-ghost" style="flex:1;margin:0" onclick="closeModal()">Fermer</button>
-        <button class="btn-primary" style="flex:1;margin:0" onclick="submitPayment('${esc(interventionId)}', ${amount})"><i class="fas fa-lock"></i> Initier le paiement</button>
+// Tableau de bord administrateur
+function showAdminDashboard() {
+    if (APP.user.role !== 'admin') {
+        showToast('Accès administrateur requis.', true);
+        return;
+    }
+    showModal('Tableau de bord Administrateur', `
+        <div style="max-height:400px;overflow:auto">
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:16px">
+                <div style="background:var(--card);padding:16px;border-radius:12px">
+                    <div style="font-size:2rem;color:var(--primary-strong)" id="adminTotalUsers">Chargement...</div>
+                    <div style="font-size:.78rem;color:var(--muted)" id="adminUsersLabel">Utilisateurs</div>
+                </div>
+                <div style="background:var(--card);padding:16px;border-radius:12px">
+                    <div style="font-size:2rem;color:var(--primary-strong)" id="adminTotalInterventions">Chargement...</div>
+                    <div style="font-size:.78rem;color:var(--muted)" id="adminInterventionsLabel">Interventions</div>
+                </div>
+                <div style="background:var(--card);padding:16px;border-radius:12px">
+                    <div style="font-size:2rem;color:var(--primary-strong)" id="adminTotalRevenue">Chargement...</div>
+                    <div style="font-size:.78rem;color:var(--muted)" id="adminRevenueLabel">Revenus</div>
+                </div>
+                <div style="background:var(--card);padding:16px;border-radius:12px">
+                    <div style="font-size:2rem;color:var(--primary-strong)" id="adminOnlineMechanics">Chargement...</div>
+                    <div style="font-size:.78rem;color:var(--muted)" id="adminMechanicsLabel">Mécanos en ligne</div>
+                </div>
+            </div>
+            <hr style="margin:12px 0">
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
+                <div>
+                    <small>Dernières interventions</small>
+                    <div id="adminRecentInterventions" style="height:150px;overflow:auto"></div>
+                </div>
+                <div>
+                    <small>Derniers utilisateurs</small>
+                    <div id="adminRecentUsers" style="height:150px;overflow:auto"></div>
+                </div>
+            </div>
+        </div>
+   `, `
+        <button class="btn-primary" style="width:100%;margin:8px 0" onclick="refreshAdminDashboard()">Actualiser</button>
+        <button class="btn-ghost" style="width:100%;margin:8px 0" onclick="closeModal()">Fermer</button>
     `);
+    refreshAdminDashboard();
 }
 
-async function submitPayment(interventionId, amount) {
-    const provider = document.getElementById('payProvider')?.value || 'manual';
-    const phone = document.getElementById('payPhone')?.value.trim() || '';
-    const box = document.getElementById('payResult');
-    try {
-        if (APP.demo || APP.guest) {
-            const it = (APP.interventions || []).find(i => i.id === interventionId);
-            if (it) { it.paymentStatus = 'paid'; }
-            persistDemo('demo_interventions', APP.interventions);
-            if (box) box.innerHTML = '<span style="color:#16a34a">Paiement démo confirmé.</span>';
-            showToast('Paiement démo confirmé.');
-            setTimeout(() => { closeModal(); renderDashboard(); }, 600);
-            return;
-        }
-        const idem = (crypto && crypto.randomUUID) ? crypto.randomUUID() : ('pay-' + Date.now());
-        const data = await api('/payments/interventions/' + encodeURIComponent(interventionId) + '/intent', {
-            method:'POST',
-            body:{ provider, amount, phone },
-            headers:{ 'Idempotency-Key': idem }
-        });
-        const p = data.payment || {};
-        if (box) box.innerHTML = `<div style="padding:10px;border:1px solid var(--line);border-radius:10px;background:var(--surface-2)">
-            <div><strong>Référence :</strong> ${esc(p.reference || '')}</div>
-            <div><strong>Statut :</strong> ${esc(p.status || 'pending')}</div>
-            <div style="margin-top:6px;color:var(--muted)">${esc(data.instructions || '')}</div>
-            ${p.checkoutUrl ? `<div style="margin-top:8px"><a class="btn-primary" style="display:inline-flex;text-decoration:none;width:auto;padding:8px 12px" href="${esc(p.checkoutUrl)}" target="_blank" rel="noopener">Ouvrir le paiement</a></div>` : ''}
-        </div>`;
-        showToast('Paiement initié.');
-        await loadDashboardData();
-        renderDashboard();
-    } catch (e) {
-        if (box) box.innerHTML = `<span style="color:#dc2626">${esc(e.message || 'Erreur paiement')}</span>`;
-    }
+function refreshAdminDashboard() {
+    if (APP.user.role !== 'admin') return;
+    
+    // Récupérer les stats
+    api('/api/admin/stats')
+        .then(res => {
+            const s = res.success ? res.stats : null;
+            document.getElementById('adminTotalUsers').textContent = s ? s.users.total : 'N/A';
+            document.getElementById('adminTotalInterventions').textContent = s ? s.interventions.total : 'N/A';
+            document.getElementById('adminTotalRevenue').textContent = s ? formatCFA(s.revenue.total) : 'N/A';
+            document.getElementById('adminOnlineMechanics').textContent = s ? s.mechanics.available : 'N/A';
+        })
+        .catch(() => showToast('Erreur lors du chargement des stats.', true));
+    
+    // Récupérer les dernières interventions
+    api('/api/admin/interventions?limit=5')
+        .then(res => {
+            const t = res.success ? res.interventions : [];
+            const container = document.getElementById('adminRecentInterventions');
+            if (!t || t.length === 0) {
+                container.innerHTML = '<div style="padding:8px"><span style="color:var(--muted)">Aucune intervention</span></div>';
+                return;
+            }
+            container.innerHTML = t.map(i => `
+                <div style="padding:6px 8px;margin:4px 0;border-radius:6px;background:var(--surface-1)">
+                    <strong>${esc(i.panneType || 'N/A')}</strong> · ${esc(i.status)} ${i.mechanic ? `· Méc. ${esc(i.mechanic.name)}` : ''}
+                    <br><small>${formatDate(i.createdAt)}</small>
+                </div>
+            `).join('') || '<div style="padding:8px"><span style="color:var(--muted)">Aucune intervention</span></div>';
+        })
+        .catch(() => showToast('Erreur lors du chargement des interventions.', true));
+    
+    // Récupérer les derniers utilisateurs
+    api('/api/admin/users?limit=5')
+        .then(res => {
+            const t = res.success ? res.users : [];
+            const container = document.getElementById('adminRecentUsers');
+            if (!t || t.length === 0) {
+                container.innerHTML = '<div style="padding:8px"><span style="color:var(--muted)">Aucun utilisateur</span></div>';
+                return;
+            }
+            container.innerHTML = t.map(u => `
+                <div style="padding:6px 8px;margin:4px 0;border-radius:6px;background:var(--surface-1)">
+                    <strong>${esc(u.name)} (${esc(u.role)})</strong> · ${esc(u.phone)}
+                    <br><small>${formatDate(u.createdAt)}</small>
+                </div>
+            `).join('') || '<div style="padding:8px"><span style="color:var(--muted)">Aucun utilisateur</span></div>';
+        })
+        .catch(() => showToast('Erreur lors du chargement des utilisateurs.', true));
+}
+
+function formatDate(str) {
+    if (!str) return 'N/A';
+    return new Date(str).toLocaleDateString('fr-FR', { year: 'numeric', month: '2-digit', day: '2-digit' });
 }
 
 // ---- Suivi live ----

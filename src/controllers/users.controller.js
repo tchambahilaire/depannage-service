@@ -456,7 +456,6 @@ exports.stats = (db) => asyncHandler(async (req, res) => {
             (SELECT COUNT(*)::int FROM interventions WHERE status = 'en_route') AS en_route,
             (SELECT COUNT(*)::int FROM interventions WHERE status = 'completed') AS completed,
             (SELECT COUNT(*)::int FROM interventions WHERE status = 'cancelled') AS cancelled,
-            (SELECT COUNT(*)::int FROM payments WHERE status = 'paid') AS payments_paid,
             (SELECT COALESCE(SUM(COALESCE(final_price, estimated_price)), 0)::int FROM interventions WHERE status = 'completed') AS revenue
     `);
 
@@ -477,7 +476,6 @@ exports.stats = (db) => asyncHandler(async (req, res) => {
         stats.accepted = Number(row.accepted || 0);
         stats.enRoute = Number(row.en_route || 0);
         stats.cancelled = Number(row.cancelled || 0);
-        stats.paymentsPaid = Number(row.payments_paid || 0);
         stats.revenue = Number(row.revenue || 0);
     }
 

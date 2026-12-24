@@ -724,46 +724,6 @@ function showVerification() {
     renderSubview('Vérification', 'Votre statut de confiance sur la plateforme.', body);
 }
 
-// ---------------------------------------------------------------------------
-// Paiements & factures
-// ---------------------------------------------------------------------------
-
-const PAYMENT_METHODS = [
-    { id: 'orange_money', label: 'Orange Money', icon: 'fa-mobile-screen' },
-    { id: 'wave', label: 'Wave', icon: 'fa-wave-square' },
-    { id: 'cash', label: 'Espèces', icon: 'fa-money-bill-wave' }
-];
-
-function showPaymentAPIs() {
-    const body = `
-        <div class="card-head"><h3>Moyens de paiement</h3><span class="verification-badge verified">Sécurisé</span></div>
-        <p>Choisissez votre moyen de paiement préféré. Le paiement est confirmé à la fin de l'intervention.</p>
-        <div class="payment-methods">
-            ${PAYMENT_METHODS.map((method) => `
-                <div class="payment-method ${APP.selectedPayment === method.id ? 'selected' : ''}" data-method="${method.id}" onclick="selectPayment('${method.id}')">
-                    <i class="fas ${method.icon}"></i><br>${esc(method.label)}
-                </div>
-            `).join('')}
-        </div>
-        <div class="price-row">
-            <span>Montant estimé</span>
-            <span class="price" id="paymentPrice">${formatCFA(APP.selectedPrice)}</span>
-        </div>
-        <div class="qr-code">Paiement à la fin de l'intervention<br><small>(confirmez le moyen de paiement avec le mécanicien — aucun débit automatique depuis l'application)</small></div>
-        <small>Aucun paiement n'est prélevé par l'application : le règlement s'effectue directement avec le mécanicien selon le moyen choisi ci-dessus.</small>
-    `;
-    renderSubview('Paiements', 'Payez vos interventions en toute sécurité.', body);
-}
-
-function selectPayment(methodId) {
-    APP.selectedPayment = methodId;
-    document.querySelectorAll('.payment-method').forEach((element) => {
-        element.classList.toggle('selected', element.dataset.method === methodId);
-    });
-    const method = PAYMENT_METHODS.find((item) => item.id === methodId);
-    showToast('Paiement sélectionné : ' + (method ? method.label : methodId));
-}
-
 function loadHtml2pdf() {
     return new Promise((resolve, reject) => {
         if (window.html2pdf) return resolve();
