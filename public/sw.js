@@ -1,4 +1,4 @@
-const CACHE_NAME = 'depannage-v3';
+const CACHE_NAME = 'depannage-v4';
 
 const PRECACHE = [
   './',
@@ -56,6 +56,18 @@ self.addEventListener('fetch', (event) => {
         return cached
           || cache.match('./offline.html')
           || cache.match('./index.html');
+      }
+    }
+
+    // Scripts et styles : réseau en priorité pour éviter de servir un ancien
+    // bundle qui bloque le rendu de l'application.
+    if (url.pathname.endsWith('.js') || url.pathname.endsWith('.css')) {
+      try {
+        const fresh = await fetch(req);
+        if (fresh && fresh.ok) cache.put(req, fresh.clone());
+        return fresh;
+      } catch (_) {
+        return cached;
       }
     }
 

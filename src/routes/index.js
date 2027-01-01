@@ -168,17 +168,17 @@ module.exports = (db) => {
     router.use('/ai', aiRoutes(db));
 
     // Routes administrateur - protégées par authentification + rôle admin
-    // Le pool db est passé en deuxième paramètre au contrôleur
-    router.get('/admin/stats', authenticate(db), asyncHandler(async (req, res) => await adminController.stats(db, req, res)));
-    router.get('/admin/users', authenticate(db), asyncHandler(async (req, res) => await adminController.listUsers(db, req, res)));
-    router.get('/admin/users/:id', authenticate(db), asyncHandler(async (req, res) => await adminController.getUser(db, req, res)));
-    router.patch('/admin/users/:id', authenticate(db), asyncHandler(async (req, res) => await adminController.updateUser(db, req, res)));
-    router.get('/admin/interventions', authenticate(db), asyncHandler(async (req, res) => await adminController.listInterventions(db, req, res)));
-    router.get('/admin/interventions/:id', authenticate(db), asyncHandler(async (req, res) => await adminController.getIntervention(db, req, res)));
-    router.patch('/admin/interventions/:id/status', authenticate(db), asyncHandler(async (req, res) => await adminController.updateInterventionStatus(db, req, res)));
-    router.post('/admin/interventions/:id/assign', authenticate(db), asyncHandler(async (req, res) => await adminController.assignMechanic(db, req, res)));
-    router.delete('/admin/users/:id', authenticate(db), asyncHandler(async (req, res) => await adminController.deleteUser(db, req, res)));
-    router.get('/admin/health', authenticate(db), asyncHandler(async (req, res) => await adminController.healthCheck(db, req, res)));
+    // Les contrôleurs attendent la signature (req, res, db).
+    router.get('/admin/stats', authenticate(db), asyncHandler(async (req, res) => await adminController.stats(req, res, db)));
+    router.get('/admin/users', authenticate(db), asyncHandler(async (req, res) => await adminController.listUsers(req, res, db)));
+    router.get('/admin/users/:id', authenticate(db), asyncHandler(async (req, res) => await adminController.getUser(req, res, db)));
+    router.patch('/admin/users/:id', authenticate(db), asyncHandler(async (req, res) => await adminController.updateUser(req, res, db)));
+    router.get('/admin/interventions', authenticate(db), asyncHandler(async (req, res) => await adminController.listInterventions(req, res, db)));
+    router.get('/admin/interventions/:id', authenticate(db), asyncHandler(async (req, res) => await adminController.getIntervention(req, res, db)));
+    router.patch('/admin/interventions/:id/status', authenticate(db), asyncHandler(async (req, res) => await adminController.updateInterventionStatus(req, res, db)));
+    router.post('/admin/interventions/:id/assign', authenticate(db), asyncHandler(async (req, res) => await adminController.assignMechanic(req, res, db)));
+    router.delete('/admin/users/:id', authenticate(db), asyncHandler(async (req, res) => await adminController.deleteUser(req, res, db)));
+    router.get('/admin/health', authenticate(db), asyncHandler(async (req, res) => await adminController.healthCheck(req, res, db)));
 
     return router;
 };

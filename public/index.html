@@ -17,14 +17,15 @@
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css">
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
-    <link rel="stylesheet" href="css/styles.css">
+    <link rel="stylesheet" href="css/styles.css?v=4">
 
     <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" defer></script>
     <!-- html2pdf est chargé à la demande (facture PDF), pas au démarrage. -->
-    <script src="js/core.js" defer></script>
-    <script src="js/dashboard.js" defer></script>
-    <script src="js/chat.js" defer></script>
-    <script src="js/calls.js" defer></script>
+    <!-- Query string de version : force le réseau même si un ancien service worker est encore actif. -->
+    <script src="js/core.js?v=4" defer></script>
+    <script src="js/dashboard.js?v=4" defer></script>
+    <script src="js/chat.js?v=4" defer></script>
+    <script src="js/calls.js?v=4" defer></script>
 </head>
 <body>
     <main class="container" id="app"></main>

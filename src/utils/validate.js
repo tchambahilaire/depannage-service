@@ -289,14 +289,7 @@ function validateQuoteDecision(body = {}) {
     return { action };
 }
 
-function validatePaymentIntent(body = {}) {
-    return {
-        provider: optionalString(body.provider, 'Le fournisseur', 40) || 'manual',
-        amount: optionalNumber(body.amount, 'Le montant', { min: 0, max: 10_000_000 }),
-        phone: optionalString(body.phone, 'Le téléphone', 30),
-        checkoutUrl: optionalString(body.checkoutUrl, "L'URL de paiement", 1000),
-    };
-}
+
 
 module.exports = {
     ROLES,
@@ -317,5 +310,4 @@ module.exports = {
     validateDeleteAccount,
     validateQuote,
     validateQuoteDecision,
-    validatePaymentIntent,
 };

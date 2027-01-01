@@ -3,7 +3,15 @@
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
-# Free port 5000 s'il est déjà occupé (résout l'erreur EADDRINUSE "une fois pour toutes")
+# Arrêter toute instance précédente de nodemon de CE projet (évite les
+# multiple watchers qui s'entretuent sur le port 5000 et laissent l'écran vide).
+PROJECT_DIR="$(pwd)"
+ps -eo pid=,args= | awk -v dir="$PROJECT_DIR" '
+    index($0, dir "/node_modules/.bin/nodemon") > 0 ||
+    index($0, "sh -c nodemon") > 0 { print $1 }
+' | xargs -r kill -9 2>/dev/null || true
+
+# Libérer le port de l'application si un autre processus l'occupe encore
 fuser -k 5000/tcp 2>/dev/null || true
 
 bash scripts/ensure-db.sh

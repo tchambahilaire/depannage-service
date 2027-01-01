@@ -95,7 +95,7 @@ function mapIntervention(row) {
         cancelledAt: row.cancelled_at || null,
         cancelReason: row.cancel_reason || null,
         cancelledBy: row.cancelled_by || null,
-        paymentStatus: row.payment_status || 'unpaid',
+        // paymentStatus removed
         createdAt: row.created_at || null,
         updatedAt: row.updated_at || null,
     };
@@ -136,7 +136,6 @@ function mapPayment(row) {
         id: row.id,
         interventionId: row.intervention_id || null,
         userId: row.user_id || null,
-        provider: row.provider || 'manual',
         amount: Number(row.amount || 0),
         currency: row.currency || 'XAF',
         status: row.status || 'unpaid',

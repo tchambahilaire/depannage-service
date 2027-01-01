@@ -64,6 +64,10 @@ async function loadDashboardData() {
         api('/mechanics' + mechQuery),
         api('/stats'),
         api('/interventions')
+    ]).catch(() => [
+        { status: 'rejected' },
+        { status: 'rejected' },
+        { status: 'rejected' }
     ]);
     fetchServerNotifications().catch(() => {});
 
@@ -263,7 +267,7 @@ function statusTimelineHtml(statusOrItem) {
     const item = (statusOrItem && typeof statusOrItem === 'object') ? statusOrItem : { status: statusOrItem };
     const status = item.status;
     if (status === 'cancelled') {
-        const reason = item.cancelReason ? `<div class="muted" style="margin-top:6px;font-size:12px">Motif : ${escapeHtml(item.cancelReason)}</div>` : '';
+        const reason = item.cancelReason ? `<div class="muted" style="margin-top:6px;font-size:12px">Motif : ${esc(item.cancelReason)}</div>` : '';
         return `<div class="status-timeline"><span class="tl-step cancelled">Annulée</span></div>${reason}`;
     }
     const steps = [
@@ -364,9 +368,25 @@ async function renderDashboard() {
     connectSignaling();
     registerPushNotifications().catch(()=>{});
 
-    if (APP.user.role === 'mechanic') return renderMechanicDashboard();
-    if (APP.user.role === 'admin') return renderAdminDashboard();
-    return renderDriverDashboard();
+    try {
+        if (APP.user.role === 'mechanic') return await renderMechanicDashboard();
+        if (APP.user.role === 'admin') return await renderAdminDashboard();
+        return await renderDriverDashboard();
+    } catch (err) {
+        console.error('[dashboard] erreur de rendu', err);
+        const app = document.getElementById('app');
+        if (app) {
+            app.innerHTML = `
+                <div class="card">
+                    <div class="empty-state">
+                        <i class="fas fa-triangle-exclamation"></i>
+                        <p>Impossible d'afficher votre espace.</p>
+                        <small style="color:var(--muted);word-break:break-word">${esc(err && err.message ? err.message : 'Erreur inconnue')}</small><br><br>
+                        <button class="btn btn-primary" onclick="location.reload()">Réessayer</button>
+                    </div>
+                </div>`;
+        }
+    }
 }
 
 async function renderDriverDashboard() {
@@ -375,7 +395,11 @@ async function renderDriverDashboard() {
         if (!APP.demoLoaded) loadDemoData();
     } else {
         renderLoading('Chargement de votre espace…');
-        await loadDashboardData();
+        try {
+            await loadDashboardData();
+        } catch (_) {
+            // Ne jamais laisser l'écran bloqué sur le chargement.
+        }
         if (!APP.user) return;
     }
 
@@ -463,7 +487,11 @@ async function renderMechanicDashboard() {
         if (!APP.demoLoaded) loadDemoData();
     } else {
         renderLoading('Chargement de votre espace…');
-        await loadDashboardData();
+        try {
+            await loadDashboardData();
+        } catch (_) {
+            // Ne jamais laisser l'écran bloqué sur le chargement.
+        }
         if (!APP.user) return;
     }
 

@@ -95,7 +95,9 @@ exports.register = (db) => asyncHandler(async (req, res) => {
             const sent = await sendVerificationEmail(user.email, user.name, vToken);
             mailConfirmationSent = sent && sent.sent === true;
             if (!mailConfirmationSent) {
-                log('error', 'envoi mail vérification échoué', { reason: sent && sent.reason });
+                const reason = sent && sent.reason;
+                // En dev sans SMTP, le lien est affiché dans la console : ce n'est pas une erreur.
+                log(reason === 'logged_to_console' ? 'info' : 'error', 'confirmation email non envoyée', { reason });
             }
         } catch (e) {
             log('error', 'envoi mail vérification échoué', { error: e.message });

@@ -194,6 +194,19 @@ function formatTime(value) {
     return date.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
 }
 
+function formatLastSeen(value) {
+    if (!value) return 'Dernière activité : inconnue<br>';
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return 'Dernière activité : inconnue<br>';
+    const minutes = Math.floor((Date.now() - date.getTime()) / 60000);
+    let label;
+    if (minutes < 1) label = "à l'instant";
+    else if (minutes < 60) label = `il y a ${minutes} min`;
+    else if (minutes < 1440) label = `il y a ${Math.floor(minutes / 60)} h`;
+    else label = `il y a ${Math.floor(minutes / 1440)} j`;
+    return `Dernière activité : ${label}<br>`;
+}
+
 function hasCoordinates(item) {
     if (!item || item.latitude === null || item.latitude === undefined
         || item.longitude === null || item.longitude === undefined) return false;
@@ -459,15 +472,22 @@ async function api(path, options, isRetry) {
     }
 
     let response;
+    // Timeout réseau : évite que l'écran reste bloqué sur "Chargement de votre espace…"
+    // si une requête ne reçoit jamais de réponse (serveur redémarré, réseau coupé…).
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), 12000) : null;
     try {
         response = await fetch(API_BASE + '/api' + path, {
             method: method,
             headers: headers,
-            body: opts.body ? JSON.stringify(opts.body) : undefined
+            body: opts.body ? JSON.stringify(opts.body) : undefined,
+            ...(controller ? { signal: controller.signal } : {})
         });
     } catch (_) {
         if (method !== 'GET') enqueueOfflineRequest(path, opts);
         throw new Error('Serveur API injoignable. Vérifiez votre connexion.');
+    } finally {
+        if (timer) clearTimeout(timer);
     }
 
     let data = {};

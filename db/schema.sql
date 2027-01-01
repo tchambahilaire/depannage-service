@@ -64,8 +64,6 @@ CREATE TABLE IF NOT EXISTS interventions (
         CHECK (quote_status IN ('none', 'proposed', 'accepted', 'declined')),
     quoted_at TIMESTAMPTZ,
     quoted_by UUID REFERENCES users(id) ON DELETE SET NULL,
-    payment_status VARCHAR(20) NOT NULL DEFAULT 'unpaid'
-        CHECK (payment_status IN ('unpaid', 'pending', 'paid', 'failed', 'refunded')),
     accepted_at TIMESTAMPTZ,
     en_route_at TIMESTAMPTZ,
     completed_at TIMESTAMPTZ,
@@ -172,28 +170,6 @@ CREATE TABLE IF NOT EXISTS intervention_media (
 );
 
 CREATE INDEX IF NOT EXISTS idx_intervention_media_intervention ON intervention_media (intervention_id, created_at ASC);
-
-CREATE TABLE IF NOT EXISTS payments (
-    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    intervention_id UUID NOT NULL REFERENCES interventions(id) ON DELETE CASCADE,
-    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    provider VARCHAR(40) NOT NULL DEFAULT 'manual',
-    amount INTEGER NOT NULL CHECK (amount >= 0),
-    currency VARCHAR(10) NOT NULL DEFAULT 'XAF',
-    status VARCHAR(20) NOT NULL DEFAULT 'pending'
-        CHECK (status IN ('pending', 'paid', 'failed', 'cancelled', 'refunded')),
-    reference TEXT UNIQUE,
-    idempotency_key TEXT,
-    checkout_url TEXT,
-    raw_payload JSONB,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    paid_at TIMESTAMPTZ
-);
-CREATE INDEX IF NOT EXISTS idx_payments_intervention ON payments (intervention_id, created_at DESC);
-CREATE INDEX IF NOT EXISTS idx_payments_user ON payments (user_id, created_at DESC);
-CREATE UNIQUE INDEX IF NOT EXISTS idx_payments_idempotency
-    ON payments (user_id, idempotency_key) WHERE idempotency_key IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS audit_logs (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),

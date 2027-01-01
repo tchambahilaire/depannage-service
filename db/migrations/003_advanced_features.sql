@@ -14,32 +14,6 @@ ALTER TABLE interventions ADD COLUMN IF NOT EXISTS quote_status VARCHAR(20) NOT 
 ALTER TABLE interventions ADD COLUMN IF NOT EXISTS quoted_at TIMESTAMPTZ;
 ALTER TABLE interventions ADD COLUMN IF NOT EXISTS quoted_by UUID REFERENCES users(id) ON DELETE SET NULL;
 
--- Paiement
-ALTER TABLE interventions ADD COLUMN IF NOT EXISTS payment_status VARCHAR(20) NOT NULL DEFAULT 'unpaid'
-    CHECK (payment_status IN ('unpaid', 'pending', 'paid', 'failed', 'refunded'));
-
-CREATE TABLE IF NOT EXISTS payments (
-    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    intervention_id UUID NOT NULL REFERENCES interventions(id) ON DELETE CASCADE,
-    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    provider VARCHAR(40) NOT NULL DEFAULT 'manual',
-    amount INTEGER NOT NULL CHECK (amount >= 0),
-    currency VARCHAR(10) NOT NULL DEFAULT 'XAF',
-    status VARCHAR(20) NOT NULL DEFAULT 'pending'
-        CHECK (status IN ('pending', 'paid', 'failed', 'cancelled', 'refunded')),
-    reference TEXT UNIQUE,
-    idempotency_key TEXT,
-    checkout_url TEXT,
-    raw_payload JSONB,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    paid_at TIMESTAMPTZ
-);
-CREATE INDEX IF NOT EXISTS idx_payments_intervention ON payments (intervention_id, created_at DESC);
-CREATE INDEX IF NOT EXISTS idx_payments_user ON payments (user_id, created_at DESC);
-CREATE UNIQUE INDEX IF NOT EXISTS idx_payments_idempotency
-    ON payments (user_id, idempotency_key) WHERE idempotency_key IS NOT NULL;
-
 -- Journal d'audit
 CREATE TABLE IF NOT EXISTS audit_logs (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),

@@ -15,36 +15,32 @@ exports.stats = asyncHandler(async (req, res, db) => {
         throw new HttpError(403, 'Accès administrateur requis.');
     }
 
+    // Agrégats indépendants : un CROSS JOIN users x interventions avec filtre
+    // sur interventions retournait 0 ligne (donc tout à 0) sans intervention.
     const result = await db.query(`
-        SELECT 
-            COUNT(*) AS total_users,
-            COUNT(CASE WHEN role = 'driver' THEN 1 END) AS drivers,
-            COUNT(CASE WHEN role = 'mechanic' THEN 1 END) AS mechanics,
-            COUNT(CASE WHEN role = 'admin' THEN 1 END) AS admins,
-            COUNT(CASE WHEN verified = FALSE THEN 1 END) AS unverified_users,
-            COUNT(CASE WHEN is_available = TRUE AND role = 'mechanic' THEN 1 END) AS mechanics_available,
+        SELECT
+            (SELECT COUNT(*)::int FROM users) AS total_users,
+            (SELECT COUNT(*)::int FROM users WHERE role = 'driver') AS drivers,
+            (SELECT COUNT(*)::int FROM users WHERE role = 'mechanic') AS mechanics,
+            (SELECT COUNT(*)::int FROM users WHERE role = 'admin') AS admins,
+            (SELECT COUNT(*)::int FROM users WHERE verified = FALSE) AS unverified_users,
+            (SELECT COUNT(*)::int FROM users WHERE is_available = TRUE AND role = 'mechanic') AS mechanics_available,
+            (SELECT COUNT(*)::int FROM users WHERE role = 'mechanic' AND verified = TRUE) AS verified_mechanics_total,
+            (SELECT COUNT(*)::int FROM users WHERE role = 'mechanic' AND verified = TRUE AND is_available = TRUE) AS verified_mechanics_available,
 
-            COUNT(*) AS total_interventions,
-            COUNT(CASE WHEN status = 'pending' THEN 1 END) AS pending,
-            COUNT(CASE WHEN status = 'accepted' THEN 1 END) AS accepted,
-            COUNT(CASE WHEN status = 'en_route' THEN 1 END) AS en_route,
-            COUNT(CASE WHEN status = 'completed' THEN 1 END) AS completed,
-            COUNT(CASE WHEN status = 'cancelled' THEN 1 END) AS cancelled,
+            (SELECT COUNT(*)::int FROM interventions) AS total_interventions,
+            (SELECT COUNT(*)::int FROM interventions WHERE status = 'pending') AS pending,
+            (SELECT COUNT(*)::int FROM interventions WHERE status = 'accepted') AS accepted,
+            (SELECT COUNT(*)::int FROM interventions WHERE status = 'en_route') AS en_route,
+            (SELECT COUNT(*)::int FROM interventions WHERE status = 'completed') AS completed,
+            (SELECT COUNT(*)::int FROM interventions WHERE status = 'cancelled') AS cancelled,
+            (SELECT COUNT(*)::int FROM interventions WHERE status = 'completed') AS completed_paid,
+            (SELECT COUNT(*)::int FROM interventions WHERE status = 'completed') AS completed_unpaid,
+            (SELECT COUNT(*)::int FROM interventions WHERE driver_id IN (SELECT id FROM users WHERE role = 'driver')) AS total_driver_interventions,
+            (SELECT COUNT(*)::int FROM interventions WHERE mechanic_id IS NOT NULL) AS interventions_with_mechanic,
 
-            COALESCE(SUM(COALESCE(final_price, estimated_price)), 0) AS total_revenue,
-            AVG(COALESCE(final_price, estimated_price)) AS avg_intervention_price,
-
-            COUNT(CASE WHEN status = 'completed' AND payment_status = 'paid' THEN 1 END) AS completed_paid,
-            COUNT(CASE WHEN status = 'completed' AND payment_status != 'paid' THEN 1 END) AS completed_unpaid,
-            COUNT(CASE WHEN role = 'mechanic' AND verified = TRUE THEN 1 END) AS verified_mechanics_total,
-            COUNT(CASE WHEN role = 'mechanic' AND verified = TRUE AND is_available = TRUE THEN 1 END) AS verified_mechanics_available,
-
-            (SELECT COUNT(*) FROM interventions WHERE driver_id IN (SELECT id FROM users WHERE role = 'driver')) AS total_driver_interventions,
-            (SELECT COUNT(*) FROM interventions WHERE mechanic_id IS NOT NULL) AS interventions_with_mechanic
-
-        FROM users
-        LEFT JOIN interventions ON TRUE
-        WHERE interventions.status IN ('completed', 'cancelled')
+            (SELECT COALESCE(SUM(COALESCE(final_price, estimated_price)), 0) FROM interventions) AS total_revenue,
+            (SELECT COALESCE(AVG(COALESCE(final_price, estimated_price)), 0) FROM interventions) AS avg_intervention_price
     `);
 
     const row = result.rows[0] || {};
@@ -344,20 +340,18 @@ exports.listInterventions = asyncHandler(async (req, res, db) => {
         params.push(`%${search}%`);
     }
 
-    paramCount++;
     const countResult = await db.query(
         `SELECT COUNT(*)::int AS c FROM interventions i ${
-            whereClause.replace('AND', 'WHERE')
+            whereClause ? 'WHERE ' + whereClause.replace(/^\s*AND\s+/, '') : ''
         }`,
         params
     );
     const total = Number(countResult.rows[0].c);
 
-    paramCount++;
     const result = await db.query(
         `SELECT i.id, i.panne_type, i.description, i.status, i.quoted_price, i.final_price,
-                i.quoted_status, i.quoted_at, i.accepted_at, i.en_route_at, i.completed_at, i.cancelled_at,
-                i.estimated_price, i.payment_status,
+                i.quote_status, i.quoted_at, i.accepted_at, i.en_route_at, i.completed_at, i.cancelled_at,
+                i.estimated_price,
                 u1.name AS driver_name, u1.phone AS driver_phone,
                 u2.name AS mechanic_name, u2.phone AS mechanic_phone,
                 i.created_at, i.updated_at
@@ -366,7 +360,7 @@ exports.listInterventions = asyncHandler(async (req, res, db) => {
          LEFT JOIN users u2 ON i.mechanic_id = u2.id
          WHERE 1=1 ${whereClause}
          ORDER BY i.created_at DESC
-         LIMIT $${paramCount + 1} OFFSET $${paramCount + 2}`,
+         LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
         [...params, limit, offset]
     );
 
@@ -379,9 +373,8 @@ exports.listInterventions = asyncHandler(async (req, res, db) => {
             status: i.status,
             quotedPrice: i.quoted_price,
             finalPrice: i.final_price,
-            quoteStatus: i.quoted_status,
+            quoteStatus: i.quote_status,
             estimatedPrice: i.estimated_price,
-            paymentStatus: i.payment_status,
             quotedAt: i.quoted_at,
             acceptedAt: i.accepted_at,
             enRouteAt: i.en_route_at,
@@ -438,10 +431,9 @@ exports.getIntervention = asyncHandler(async (req, res, db) => {
             status: intervention.status,
             quotedPrice: intervention.quoted_price,
             finalPrice: intervention.final_price,
-            quoteStatus: intervention.quoted_status,
+            quoteStatus: intervention.quote_status,
             quotedAt: intervention.quoted_at,
             estimatedPrice: intervention.estimated_price,
-            paymentStatus: intervention.payment_status,
             acceptedAt: intervention.accepted_at,
             enRouteAt: intervention.en_route_at,
             completedAt: intervention.completed_at,

@@ -127,24 +127,79 @@ async function start() {
         console.warn('SMTP non configuré en production : emails (reset/vérification) non envoyés');
     }
 
-    const server = app.listen(env.port, () => {
-        console.log(`[server] démarré sur http://localhost:${env.port}`);
-    });
+    // Tentative de démarrage du serveur avec gestion d'erreur EADDRINUSE
+    // Note: app.listen() peut lancer EADDRINUSE si le port est occupé
+    // SO_REUSEADDR permet de réutiliser l'adresse même si des connexions sont en TIME_WAIT
+    // On réessaie plusieurs fois avec un délai croissant
+    const MAX_PORT_RETRIES = 3;
+    let lastError;
 
-    const wss = attachSignaling(server, { db: pool });
+    for (let attempt = 1; attempt <= MAX_PORT_RETRIES; attempt++) {
+        try {
+            const server = app.listen(env.port, () => {
+                console.log(`[server] démarré sur http://localhost:${env.port}`);
+            });
 
-    const shutdown = (signal) => {
-        console.log(`\n${signal} reçu, arrêt du serveur...`);
-        for (const client of wss.clients) client.terminate();
-        wss.close();
-        server.close(() => pool.end().finally(() => process.exit(0)));
-        setTimeout(() => process.exit(1), 10_000).unref();
-    };
+            // Configuration SO_REUSEADDR sur le socket HTTP sous-jacent
+            // Cela permet de réutiliser le port plus rapidement après un arrêt
+            if (server && server.httpServer) {
+                // @ts-expect-error - propriété standard Node.js pour les options de socket
+                server.httpServer._reuseAddr = true;
+            }
 
-    process.on('SIGTERM', () => shutdown('SIGTERM'));
-    process.on('SIGINT', () => shutdown('SIGINT'));
+            const wss = attachSignaling(server, { db: pool });
 
-    return server;
+            // Gestionnaires de signal uniquement en production
+            // En développement, nodemon gère le cycle de vie du processus
+            if (env.isProduction) {
+                const shutdown = (signal) => {
+                    console.log(`\n${signal} reçu, arrêt du serveur...`);
+                    for (const client of wss.clients) client.terminate();
+                    wss.close();
+                    server.close(() => pool.end().finally(() => process.exit(0)));
+                    setTimeout(() => process.exit(1), 10_000).unref();
+                };
+                process.on('SIGTERM', () => shutdown('SIGTERM'));
+                process.on('SIGINT', () => shutdown('SIGINT'));
+            }
+
+            // Si on arrive ici, le démarrage a réussi
+            return server;
+        } catch (error) {
+            lastError = error;
+            if (error.code === 'EADDRINUSE' && attempt < MAX_PORT_RETRIES) {
+                const waitTime = attempt * 1000;
+                console.warn(`Port ${env.port} occupé, nouvelle tentative dans ${waitTime}ms... (${attempt}/${MAX_PORT_RETRIES})`);
+                await new Promise(resolve => setTimeout(resolve, waitTime));
+                continue;
+            }
+            break;
+        }
+    }
+
+    // Si on arrive ici, tous les retries ont échoué
+    const msg = lastError && lastError.code === 'EADDRINUSE'
+        ? `Port ${env.port} déjà utilisé. Arrêt du serveur. Libérez le port ${env.port} ou modifiez PORT dans le fichier .env.`
+        : (lastError && lastError.message ? lastError.message : String(lastError));
+
+    if (env.isProduction) {
+        console.error('Erreur de démarrage du serveur (production) :', msg);
+        process.exit(1);
+    }
+    console.error('Erreur de démarrage du serveur :', msg);
+    console.error(`Utilisez "PORT=3000 npm run dev" ou libérez le port ${env.port}`);
+    // En mode dev, on tente quand même de démarrer pour que les requêtes non-API fonctionnent
+    try {
+        const server = app.listen(env.port, () => {
+            console.log(`[server] démarré sur http://localhost:${env.port}`);
+        });
+        const wss = attachSignaling(server, { db: pool });
+        console.warn('[server] Démarrage partiel : le serveur HTTP tourne mais les APIs peuvent échouer.');
+        return server;
+    } catch (e) {
+        console.error('Échec complet du démarrage du serveur :', e);
+        process.exit(1);
+    }
 }
 
 if (require.main === module) {
