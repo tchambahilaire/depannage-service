@@ -192,3 +192,4 @@ node scripts/check.js
 - **GitHub Pages** (branche `gh-pages`) : démo statique en mode démo (`localStorage`), aucune vraie donnée ni backend.
 
 > En production, définir un `JWT_SECRET` fort et configurer `DB_SSL=true` si votre hébergeur PostgreSQL l'exige. Voir `EXPLOITATION.md` (runbook : déploiement, rollback, rotation des secrets, sauvegardes) et `CHECKLIST_DEPLOIEMENT.md`.
+Bonjour
